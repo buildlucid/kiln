@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.2
+
+- Uses `@lucidkiln/core` 1.8.0, so errors as you type include its new `check` diagnostics, and hover shows the updated docs for `sort`, `stripTags` and `title`. ([254eac3](https://github.com/buildlucid/kiln/commit/254eac3e753257157e3a498452a4fedf5548a442)) ([6096ce6](https://github.com/buildlucid/kiln/commit/6096ce6657632336eb4fcdfbce18ff1234293761))
+
 ## 1.4.1
 
 - Supports Node 26 as well as Node 24. ([de608f3](https://github.com/buildlucid/kiln/commit/de608f35b8e5a022eb28e03e8083e8c64f4e3d15))
