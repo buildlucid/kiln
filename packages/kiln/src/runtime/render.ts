@@ -178,16 +178,87 @@ export const locating = <T>(
 	}
 };
 
+/*
+ * Step leases.
+ *
+ * A streamed island renders alongside the page with a state of its own, but its steps count against the page's
+ * `maxSteps`. Every state keeps `steps` and `maxSteps` as plain numbers, so counting a step stays one add and compare.
+ * The page lends each island a lease of steps, counting the whole lease in its own `steps`, and the island's `steps`
+ * is set so it passes `maxSteps` when the lease runs out. Only then does `moreSteps` run: an island takes another lease,
+ * and a page takes back what its islands haven't used. A render stops only when the page and its islands together
+ * have counted more than `maxSteps`.
+ *
+ * A lease is half the steps the page has left. Leases are taken back whenever the page or an island runs short, so
+ * their size never stops a render early, and large ones mean templates rarely reach the limit check's slow path. Once
+ * generated code has run that path, its optimised code is slower for every render after.
+ */
+
+/** Starts a streamed island's counting, with no lease yet: its first step takes one. */
+export const lendSteps = (page: RenderState, island: RenderState): void => {
+	island.page = page;
+	island.steps = island.maxSteps;
+	(page.islandStates ??= []).push(island);
+};
+
+/** Takes back the steps an island holds and hasn't counted, so it takes a new lease at its next step. */
+const reclaimLease = (page: RenderState, island: RenderState): void => {
+	const unused = island.maxSteps - island.steps;
+	if (unused > 0) {
+		page.steps -= unused;
+		island.steps = island.maxSteps;
+	}
+};
+
+/** Takes back every lease `page`'s islands hold and haven't counted. */
+const reclaimLeases = (page: RenderState): void => {
+	for (const island of page.islandStates ?? []) reclaimLease(page, island);
+};
+
+/** Gives back the steps a finished island hasn't counted. */
+export const returnSteps = (island: RenderState): void => {
+	const page = island.page;
+	const islands = page?.islandStates;
+	if (!page || !islands) return;
+	reclaimLease(page, island);
+	const index = islands.indexOf(island);
+	if (index !== -1) islands.splice(index, 1);
+};
+
+/**
+ * Called once `state.steps` passes `maxSteps`. Takes back leases or takes a new one, and returns whether the render
+ * can carry on, with `state.steps` within `maxSteps` again.
+ */
+export const moreSteps = (state: RenderState): boolean => {
+	const page = state.page;
+	if (page === null) {
+		if (state.islandStates === null) return false;
+		reclaimLeases(state);
+		return state.steps <= state.maxSteps;
+	}
+	const needed = state.steps - state.maxSteps;
+	if (page.maxSteps - page.steps < needed) reclaimLeases(page);
+	const left = page.maxSteps - page.steps;
+	if (left < needed) return false;
+	const grant = needed + Math.floor((left - needed) / 2);
+	page.steps += grant;
+	state.steps -= grant;
+	return true;
+};
+
+/** The `limit-steps` error, located at `span`. */
+export const stepError = (run: Run, span: Span): KilnRenderError =>
+	fail(
+		run,
+		span,
+		"limit-steps",
+		`Render stopped after ${run.state.maxSteps} steps`,
+	);
+
 /** Counts one step against `maxSteps`, and checks the abort signal. */
 export const step = (run: Run, span: Span): void => {
 	const state = run.state;
-	if (++state.steps > state.maxSteps) {
-		throw fail(
-			run,
-			span,
-			"limit-steps",
-			`Render stopped after ${state.maxSteps} steps`,
-		);
+	if (++state.steps > state.maxSteps && !moreSteps(state)) {
+		throw stepError(run, span);
 	}
 	if (state.signal?.aborted) {
 		throw fail(run, span, "aborted", "Render was aborted");
@@ -202,7 +273,7 @@ export const step = (run: Run, span: Span): void => {
 export const consume = (run: Run, amount: number): void => {
 	const state = run.state;
 	state.steps += amount;
-	if (state.steps > state.maxSteps) {
+	if (state.steps > state.maxSteps && !moreSteps(state)) {
 		issue("limit-steps", `Render stopped after ${state.maxSteps} steps`);
 	}
 };
@@ -211,13 +282,8 @@ export const consume = (run: Run, amount: number): void => {
 export const consumeAt = (run: Run, span: Span, amount: number): void => {
 	const state = run.state;
 	state.steps += amount;
-	if (state.steps > state.maxSteps) {
-		throw fail(
-			run,
-			span,
-			"limit-steps",
-			`Render stopped after ${state.maxSteps} steps`,
-		);
+	if (state.steps > state.maxSteps && !moreSteps(state)) {
+		throw stepError(run, span);
 	}
 };
 

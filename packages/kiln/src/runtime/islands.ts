@@ -6,8 +6,10 @@ import {
 	addSlotFlags,
 	consumeAt,
 	fail,
+	lendSteps,
 	markCaller,
 	renderTemplate,
+	returnSteps,
 } from "./render.js";
 import { childScope } from "./scope.js";
 import {
@@ -291,13 +293,8 @@ export const streamIsland = (
 		page.userState,
 		page.signal,
 	);
-	// Islands run alongside the page and each other, so they share its counter rather than copying it.
-	Object.defineProperty(state, "steps", {
-		get: () => page.steps,
-		set: (steps: number) => {
-			page.steps = steps;
-		},
-	});
+	// Islands run alongside the page and each other, so the page lends them its steps. See `moreSteps`.
+	lendSteps(page, state);
 	const scope = childScope(page.globals);
 	const passed = Object.keys(props);
 	for (const key of passed) scope[key] = props[key] ?? null;
@@ -322,6 +319,7 @@ export const streamIsland = (
 		)
 		.then(
 			() => {
+				returnSteps(state);
 				// The signal may have been aborted while the island's last call was pending.
 				if (state.signal?.aborted) {
 					throw fail(run, span, "aborted", "Render was aborted");
@@ -330,6 +328,7 @@ export const streamIsland = (
 				return `<template>${takeOutput(state, out.s)}</template><kiln-island fill="${n}"></kiln-island>`;
 			},
 			(error: unknown) => {
+				returnSteps(state);
 				throw markCaller(run, span, error);
 			},
 		);

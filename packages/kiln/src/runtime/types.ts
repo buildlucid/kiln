@@ -264,6 +264,7 @@ export type RenderInfo<State = unknown> = {
 
 /** Counters and settings for one call to `render`. */
 export class RenderState {
+	/** Steps counted so far. A streamed island's state counts up to `maxSteps` through the lease it holds. */
 	steps = 0;
 	/** Parts of the render running ahead of a part that waits, and not joined yet. See `ahead.ts`. */
 	ahead = 0;
@@ -290,6 +291,13 @@ export class RenderState {
 	streamed: Promise<string>[] | null = null;
 	/** Whether the `<kiln-island>` script is in the render's output yet. */
 	islandScript = false;
+	/**
+	 * For a streamed island's state, the page's state, which lends it steps a lease at a time. Null otherwise. See
+	 * `moreSteps`.
+	 */
+	page: RenderState | null = null;
+	/** The streamed islands still rendering, which may hold steps this state lent them. Made at the first island. */
+	islandStates: RenderState[] | null = null;
 
 	constructor(
 		readonly env: EnvironmentCore,

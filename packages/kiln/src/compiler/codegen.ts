@@ -879,7 +879,7 @@ class Generator {
 
 	/** Counts one step, as `step` does. */
 	#step(span: string): string {
-		return `++steps > maxSteps && stepLimit(run, ${span})`;
+		return `++steps > maxSteps && (stepLimit(run, ${span}, steps), steps = state.steps)`;
 	}
 
 	/**
@@ -1273,7 +1273,7 @@ class Generator {
 			this.#checkedStep(span),
 			`const ${length} = ${count};`,
 			`if (${length} > maxSteps) rangeLimit(run, ${rangeSpan}, ${length});`,
-			`if ((steps += ${length}) > maxSteps) stepLimit(run, ${rangeSpan});`,
+			`if ((steps += ${length}) > maxSteps) { stepLimit(run, ${rangeSpan}, steps); steps = state.steps; }`,
 			...(alternate.length > 0
 				? [`if (${length} === 0) {`, ...indent(alternate), "}"]
 				: []),
@@ -1867,7 +1867,7 @@ class Generator {
 				keys.length === 0
 					? []
 					: [
-							`if ((steps += ${keys.length}) > maxSteps) stepLimit(run, ${span});`,
+							`if ((steps += ${keys.length}) > maxSteps) { stepLimit(run, ${span}, steps); steps = state.steps; }`,
 						],
 			embed: (span, name, slots, ignoreMissing) => {
 				const rest = `${scope}, ${passed}, ${slots}, ${ignoreMissing})`;

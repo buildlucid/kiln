@@ -14,7 +14,8 @@ import {
 } from "./helpers.js";
 
 /** A render with a step limit of 3. */
-const run = () => ({ state: { steps: 0, maxSteps: 3 } }) as Run;
+const run = () =>
+	({ state: { steps: 0, maxSteps: 3, page: null, islandStates: null } }) as Run;
 
 describe("entriesOf", () => {
 	test("gives values and keys of arrays, hashes, maps and iterables", () => {

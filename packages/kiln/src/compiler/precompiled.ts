@@ -24,7 +24,9 @@ import {
 	fail,
 	locate,
 	markCaller,
+	moreSteps,
 	step,
+	stepError,
 	unhold,
 	write,
 } from "../runtime/render.js";
@@ -65,7 +67,7 @@ import {
 } from "./compiler.js";
 
 /** Changes whenever generated code or the runtime it calls changes shape, so old modules fail loudly. */
-export const PRECOMPILED_VERSION = 5;
+export const PRECOMPILED_VERSION = 6;
 
 /**
  * A template compiled to JavaScript at build time, the default export of a module `precompile` wrote. Loaders return
@@ -247,14 +249,15 @@ const runtime = {
 	getPrototypeOf: Object.getPrototypeOf,
 	hasOwn: Object.hasOwn,
 	step,
-	/** Stops a render that counted more steps than `maxSteps`, as `step` does. */
-	stepLimit: (run: Run, span: Span): never => {
-		throw fail(
-			run,
-			span,
-			"limit-steps",
-			`Render stopped after ${run.state.maxSteps} steps`,
-		);
+	/**
+	 * Takes the steps counted in a local past `maxSteps`, as `step` does: saves them to `state.steps` and stops the
+	 * render, unless more steps can be had. Generated code then carries on from `state.steps`, which as a field read
+	 * keeps the local a small integer in optimised code.
+	 */
+	stepLimit: (run: Run, span: Span, steps: number): void => {
+		const state = run.state;
+		state.steps = steps;
+		if (!moreSteps(state)) throw stepError(run, span);
 	},
 	/** Refuses a range longer than the step limit, as `range` does. */
 	rangeLimit: (run: Run, span: Span, length: number): never => {

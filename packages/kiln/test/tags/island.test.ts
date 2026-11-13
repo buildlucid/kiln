@@ -10,6 +10,7 @@ import {
 } from "../../src/index.js";
 import {
 	errorCode,
+	later,
 	lines,
 	readParts,
 	render,
@@ -498,6 +499,48 @@ describe("island", () => {
 					limits: { maxDepth: 2 },
 				}).then(readParts),
 			).rejects.toMatchObject({ code: "limit-depth" });
+		});
+
+		test("stops at exactly the page's maxSteps, as the page would rendering its islands in place", async () => {
+			const options = {
+				functions: { wait: (ms: number) => later("", ms) },
+				templates: {
+					heavy: "{% for i in 1..40 %}{{ i }}{% endfor %}",
+					slow: "{{ range(1, 500)|length }}{% for i in 1..40 %}{{ i }}{% endfor %}{{ wait(20) }}",
+				},
+			};
+			const outcome = (template: string, maxSteps: number, stream: boolean) =>
+				(stream
+					? renderStream(template, {
+							...options,
+							islands: streamIslands({ script: false }),
+							limits: { maxSteps },
+						}).then(readParts)
+					: render(template, { ...options, limits: { maxSteps } })
+				).then(
+					() => "rendered",
+					(error: { code: string }) => error.code,
+				);
+			const pages = [
+				// Several islands at once, and the page working after them.
+				[
+					'{% for i in 1..5 %}{% island "heavy" %}{% endisland %}{% endfor %}{% for i in 1..300 %}{{ i }}{% endfor %}',
+					1522,
+				],
+				// The page working while its islands wait.
+				[
+					'{% for i in 1..3 %}{% island "slow" %}{% endisland %}{% endfor %}{{ wait(1) }}{% for i in 1..300 %}{{ i }}{% endfor %}',
+					2791,
+				],
+			] as const;
+			for (const [template, steps] of pages) {
+				for (const stream of [false, true]) {
+					expect(await outcome(template, steps, stream)).toBe("rendered");
+					expect(await outcome(template, steps - 1, stream)).toBe(
+						"limit-steps",
+					);
+				}
+			}
 		});
 
 		test("counts islands towards maxOutputLength", async () => {

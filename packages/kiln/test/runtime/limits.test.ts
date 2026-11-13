@@ -80,6 +80,22 @@ describe("maxSteps", () => {
 		).toBe("111222333111222333");
 	});
 
+	test("stops at the step that passes the limit in passes that ran ahead", async () => {
+		const error = await renderError(
+			'{% if true %}{% for i in 1..3 %}{% include "part" with { v: i } %}{% endfor %}{% endif %}',
+			{
+				functions: { later },
+				templates: { part: '{{ later("a") }}{{ v }}' },
+				limits: { maxSteps: 12 },
+			},
+		);
+		expect(error).toMatchObject({
+			code: "limit-steps",
+			template: "part.kiln",
+			column: 17,
+		});
+	});
+
 	test("stops endless iterables from the host", async () => {
 		function* endless() {
 			for (let i = 0; ; i++) yield i;
