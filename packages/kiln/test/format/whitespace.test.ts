@@ -23,6 +23,9 @@ describe("format: whitespace", () => {
 		expect(format("<div>\r\n<p>a</p>\r\n</div>")).toBe(
 			"<div>\n\t<p>a</p>\n</div>",
 		);
+		expect(format("<ul>\r\n<li>a</li>\r\n</ul>\r\n")).toBe(
+			"<ul>\n\t<li>a</li>\n</ul>\n",
+		);
 	});
 
 	test("a template of only whitespace stays as it is", () => {

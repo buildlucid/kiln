@@ -29,6 +29,12 @@ describe("format: spacing inside delimiters", () => {
 		);
 	});
 
+	test("keeps a number after . apart from the number before, which would join it", () => {
+		expect(line("{{ 1 . 5 }}{{ items . 0 . 1 }}")).toBe(
+			"{{ 1. 5 }}{{ items.0.1 }}",
+		);
+	});
+
 	test("writes brackets and calls without inner spaces", () => {
 		expect(
 			line("{{ range( 1 , 3 ) }}{{ items [ 0 ] }}{{ ( a + b ) * c }}"),
@@ -80,6 +86,10 @@ describe("format: spacing inside delimiters", () => {
 		);
 		expect(format("<div>\n{% if a\nand b %}\nx\n{% endif %}\n</div>")).toBe(
 			"<div>\n\t{% if a\n\t\tand b %}\n\t\tx\n\t{% endif %}\n</div>",
+		);
+		// One that starts on another's last line is indented from that line as formatted.
+		expect(format("<div>\n{{ a\n}} {{ b\n}}\n</div>")).toBe(
+			"<div>\n\t{{ a\n\t}} {{ b\n\t}}\n</div>",
 		);
 	});
 

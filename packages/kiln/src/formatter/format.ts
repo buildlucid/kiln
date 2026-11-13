@@ -1,9 +1,15 @@
 import { builtinTests } from "../builtins/functions.js";
 import { KilnSyntaxError } from "../errors.js";
 import { createDiagnostic } from "../errors.js";
-import { type DelimitedPart, type Part, scanParts } from "../lexer/lexer.js";
+import { BLOCK } from "../html/data.js";
+import {
+	type DelimitedPart,
+	type Part,
+	scanControlled,
+} from "../lexer/lexer.js";
+import type { Statement, TemplateNode } from "../parser/ast.js";
 import { parse } from "../parser/parser.js";
-import { Source } from "../source.js";
+import { type Span, Source } from "../source.js";
 import { printDelimiter } from "./delimiters.js";
 
 export type FormatOptions = {
@@ -173,6 +179,15 @@ const roleOf = (
 	return null;
 };
 
+const BLOCK_TAG = /[ \t]*<\/?([A-Za-z][A-Za-z0-9-]*)/y;
+
+/** Whether the line at `start` begins with a tag of an element shown on a line of its own, such as `<p>` or `</td>`, before which HTML shows no space. */
+const startsWithBlock = (text: string, start: number): boolean => {
+	BLOCK_TAG.lastIndex = start;
+	const name = BLOCK_TAG.exec(text)?.[1];
+	return name !== undefined && BLOCK.has(name.toLowerCase());
+};
+
 const isLetter = (char: string | undefined) =>
 	char !== undefined && /[A-Za-z]/.test(char);
 
@@ -186,6 +201,164 @@ const lineStarts = (text: string): number[] => {
 		index = text.indexOf("\n", index + 1);
 	}
 	return starts;
+};
+
+/**
+ * What the output before a point may end with, as flags: the start of a line, the middle of one, or either. `UNSEEN`
+ * means content the template can't see the end of, such as an include's, which may end mid-line.
+ */
+const LINE_START = 1;
+const MID_LINE = 2;
+const UNSEEN = 4;
+
+/** Block tags whose body renders somewhere else, such as where a macro is called, so it starts at an unknown point. */
+const ELSEWHERE = new Set(["macro", "set", "add", "component", "fill"]);
+/**
+ * Tags that insert content from elsewhere where they stand. A `block` may be a child template's, and a child's block
+ * body renders after whatever its parent has before the block.
+ */
+const INSERTS = new Set(["include", "outlet", "block"]);
+/** Block tags whose output, after their end tag, may come from elsewhere: a component's, a slot's fill, a child's block. */
+const INSERTED_BODIES = new Set(["component", "slot", "block"]);
+
+/**
+ * The start of each line whose indentation may render in the middle of a line, so changing it changes the spacing
+ * between words. Kiln removes a line holding only tags with its line break, so the next line follows whatever came
+ * before them, which a trim marker can leave mid-line, as can the end of a loop's body for its next iteration.
+ *
+ * `unseen` holds the lines that may render mid-line only after content the template can't see the end of: what an
+ * include or component inserts, or for the first line of a `set`, `macro` or `block` body, whatever comes before it
+ * where it is used. Most of that content ends with a line break, so `formatEdits` keeps these lines only when
+ * formatting would change them. See `movedLines`. A line starting with a block tag, such as `<p>`, is left out, since
+ * HTML shows no space before it.
+ */
+const midLineStarts = (
+	text: string,
+	parts: readonly Part[],
+	standalone: ReadonlyMap<number, number>,
+): { starts: number[]; unseen: number[] } => {
+	type Frame = {
+		name: string;
+		start: number;
+		before: number;
+		/** For `if`, how the branches before the current one end. For `for` with `else`, how the loop's body ends. */
+		ends: number;
+		hasElse: boolean;
+	};
+	// How each loop's body ends, by the loop tag's start. A loop's body follows its own end, so passes repeat until
+	// these settle. Flags only ever get added, so they do.
+	const loopEnds = new Map<number, number>();
+	for (;;) {
+		const starts: number[] = [];
+		const unseen: number[] = [];
+		const frames: Frame[] = [];
+		let settled = true;
+		let state = LINE_START;
+		const endLoop = (frame: Frame, end: number) => {
+			if (loopEnds.get(frame.start) !== end) settled = false;
+			loopEnds.set(frame.start, end);
+		};
+		for (const [index, part] of parts.entries()) {
+			if (part.kind === "text") {
+				const at = part.from;
+				const previous = parts[index - 1];
+				const next = parts[index + 1];
+				// Cut at a line start by a removed line, not by a trim marker, which would trim new indentation too.
+				const cut =
+					at > part.start &&
+					text[at - 1] === "\n" &&
+					!(
+						previous !== undefined &&
+						previous.kind !== "text" &&
+						previous.trimAfter
+					);
+				const shows =
+					at < part.to ||
+					(at === part.end &&
+						next !== undefined &&
+						next.kind !== "text" &&
+						!next.trimBefore &&
+						!standalone.has(next.start));
+				if (cut && shows && state & MID_LINE) starts.push(at);
+				else if (cut && shows && state & UNSEEN && !startsWithBlock(text, at)) {
+					unseen.push(at);
+				}
+				// Spaces and tabs at the end leave the output where it was: at a line start, they are its indentation.
+				let end = part.to;
+				while (end > part.from && " \t\r".includes(text[end - 1] as string)) {
+					end--;
+				}
+				if (end > part.from)
+					state = text[end - 1] === "\n" ? LINE_START : MID_LINE;
+				continue;
+			}
+			if (part.kind === "output") state = LINE_START | MID_LINE;
+			if (part.kind !== "tag") continue;
+			const role = roleOf(part);
+			const name = part.tokens[1]?.value;
+			if (name !== undefined && INSERTS.has(name)) state |= UNSEEN;
+			if (role?.kind === "open") {
+				frames.push({
+					name: role.name,
+					start: part.start,
+					before: state,
+					ends: 0,
+					hasElse: false,
+				});
+				if (ELSEWHERE.has(role.name)) state = LINE_START | UNSEEN;
+				else if (role.name === "for") state |= loopEnds.get(part.start) ?? 0;
+			} else if (role?.kind === "branch") {
+				const frame = frames.at(-1);
+				if (!frame) continue;
+				if (frame.name === "for") endLoop(frame, state);
+				frame.ends |= state;
+				frame.hasElse ||= part.tokens[1]?.value === "else";
+				state = frame.before;
+			} else if (role?.kind === "close") {
+				let frame = frames.pop();
+				while (frame && frame.name !== role.name) frame = frames.pop();
+				if (!frame) continue;
+				if (frame.name === "if") {
+					state |= frame.ends | (frame.hasElse ? 0 : frame.before);
+				} else if (frame.name === "for") {
+					if (!frame.hasElse) endLoop(frame, state);
+					state |= frame.hasElse ? frame.ends : frame.before;
+				} else if (ELSEWHERE.has(frame.name)) state = frame.before;
+				if (INSERTED_BODIES.has(frame.name)) state |= UNSEEN;
+			}
+		}
+		if (settled) return { starts, unseen };
+	}
+};
+
+/**
+ * Ranges of the template, as [start, end] offsets, whose lines the formatter leaves as they are, for each line in
+ * `starts` that may render mid-line. That line's rendered indentation depends on the indentation of the lines around
+ * it, through the indentation Kiln removes inside tags, so the whole top-level tag around it stays. See `midLineStarts`.
+ */
+const keptRanges = (
+	body: readonly Statement[],
+	starts: readonly number[],
+): [number, number][] => {
+	const ranges: [number, number][] = [];
+	let index = 0;
+	for (const start of starts) {
+		while (
+			index < body.length &&
+			(body[index] as Statement).span.end <= start
+		) {
+			index++;
+		}
+		const node = body[index];
+		const range: [number, number] =
+			node && node.span.start <= start && node.type !== "Text"
+				? [node.span.start, node.span.end]
+				: [start, start];
+		const last = ranges.at(-1);
+		if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+		else ranges.push(range);
+	}
+	return ranges;
 };
 
 /**
@@ -502,6 +675,7 @@ const widthOf = (whitespace: string, tabWidth: number): number => {
 const planEdits = (
 	text: string,
 	parts: readonly Part[],
+	kept: readonly [number, number][],
 	options: Required<Omit<FormatOptions, "range">>,
 ): FormatEdit[] => {
 	const { useTabs, tabWidth } = options;
@@ -511,6 +685,22 @@ const planEdits = (
 			? "\t".repeat(Math.floor(width / tabWidth)) + " ".repeat(width % tabWidth)
 			: " ".repeat(width);
 	const { lines, trimEnd, delimiters } = planLines(text, parts);
+	// Lines that overlap a kept range stay as they are. Both lists are in source order.
+	let range = 0;
+	for (const [index, line] of lines.entries()) {
+		const next = lines[index + 1]?.start ?? text.length + 1;
+		while (
+			range < kept.length &&
+			(kept[range] as [number, number])[1] < line.start
+		) {
+			range++;
+		}
+		const overlaps =
+			range < kept.length && (kept[range] as [number, number])[0] < next;
+		if (overlaps && (line.kind === "indent" || line.kind === "shift")) {
+			lines[index] = { kind: "keep", start: line.start };
+		}
+	}
 
 	const oldIndent = (line: number) => {
 		const start = lines[line]?.start ?? 0;
@@ -589,30 +779,58 @@ const planEdits = (
 				edits.push({ start, end: start + current.length, text: indent });
 			}
 		}
-		if (trimEnd[index] && info.kind !== "keep" && index !== lastContent) {
+		if (!trimEnd[index] || info.kind === "keep") continue;
+		if (index !== lastContent) {
 			let from = end;
 			while (from > start && /[ \t\r]/.test(text[from - 1] as string)) from--;
 			if (from < end && !insideDelimiter(delimiters, from)) {
 				edits.push({ start: from, end, text: "" });
 			}
+		} else if (text[end - 1] === "\r" && text[end] === "\n") {
+			// The last content line keeps its trailing spaces, but its line break still becomes `\n`.
+			edits.push({ start: end - 1, end, text: "" });
 		}
 	}
 
+	// The new indentation of lines that start inside a delimiter, from how that delimiter printed them, for a delimiter
+	// that starts on one, as in `}} {{ b`.
+	const insideIndents = new Map<number, string>();
 	for (const { part, line } of delimiters) {
-		const indent = newIndent(line) ?? oldIndent(line);
+		const indent =
+			newIndent(line) ?? insideIndents.get(line) ?? oldIndent(line);
+		const source = text.slice(part.start, part.end);
 		const printed = printDelimiter(text, part, indent, unit);
-		if (printed !== null && printed !== text.slice(part.start, part.end)) {
+		if (printed !== null && printed !== source) {
 			edits.push({ start: part.start, end: part.end, text: printed });
+		}
+		const lastBreak = (printed ?? source).lastIndexOf("\n");
+		if (lastBreak !== -1) {
+			const endLine = line + (source.match(/\n/g)?.length ?? 0);
+			const after = (printed ?? source).slice(lastBreak + 1);
+			insideIndents.set(endLine, /^[ \t]*/.exec(after)?.[0] ?? "");
 		}
 	}
 
 	return edits.sort((a, b) => a.start - b.start || a.end - b.end);
 };
 
+/** Whether `offset` is strictly inside one of `delimiters`, which are in source order. */
 const insideDelimiter = (
 	delimiters: readonly { part: DelimitedPart }[],
 	offset: number,
-) => delimiters.some(({ part }) => offset > part.start && offset < part.end);
+) => {
+	// The last delimiter that starts before `offset`.
+	let low = 0;
+	let high = delimiters.length;
+	while (low < high) {
+		const middle = (low + high) >>> 1;
+		if ((delimiters[middle] as { part: DelimitedPart }).part.start < offset) {
+			low = middle + 1;
+		} else high = middle;
+	}
+	const before = delimiters[low - 1];
+	return before !== undefined && offset < before.part.end;
+};
 
 const applyEdits = (text: string, edits: readonly FormatEdit[]): string => {
 	let out = "";
@@ -624,18 +842,53 @@ const applyEdits = (text: string, edits: readonly FormatEdit[]): string => {
 	return out + text.slice(position);
 };
 
-/** Removes whitespace at the start and end of lines, and blank lines, which the formatter may change. */
-const normaliseText = (value: string) =>
-	value
-		.replace(/[ \t\r\f\v]+$/gm, "")
-		.replace(/^[ \t\f\v]+/gm, "")
-		.replace(/\n{2,}/g, "\n");
+/**
+ * How the safety check compares the leading whitespace of a line that may render mid-line: `exact`ly, or only whether
+ * there is `any`, since HTML shows any run of it as one space. See `midLineStarts`.
+ */
+type MidLine = "exact" | "any";
 
-/** A copy of a syntax tree without positions or layout, with text normalised and text left empty by that removed. */
-const normaliseTree = (value: unknown): unknown => {
+/** The lines of a template that may render mid-line, by their start, and how to compare each. */
+const midLinesOf = (
+	text: string,
+	parts: readonly Part[],
+	standalone: ReadonlyMap<number, number>,
+) => {
+	const { starts, unseen } = midLineStarts(text, parts, standalone);
+	const kinds = new Map<number, MidLine>();
+	for (const start of starts) kinds.set(start, "exact");
+	for (const start of unseen) kinds.set(start, "any");
+	return { starts, unseen, kinds };
+};
+
+/**
+ * Removes whitespace at the start and end of lines, and blank lines, which the formatter may change. With `midLine`,
+ * the text starts a line that may render mid-line, so its leading spaces and tabs stay, or for `any`, whether it has any.
+ */
+const normaliseText = (value: string, midLine: MidLine | undefined) => {
+	const indent = midLine ? (/^[ \t]*/.exec(value)?.[0] ?? "") : "";
+	return (
+		(midLine === "any" && indent !== "" ? " " : indent) +
+		value
+			.slice(indent.length)
+			// Only from the start of a run, so a long run is not searched again from each of its characters.
+			.replace(/(?<![ \t\r\f\v])[ \t\r\f\v]+$/gm, "")
+			.replace(/^[ \t\f\v]+/gm, "")
+			.replace(/\n{2,}/g, "\n")
+	);
+};
+
+/**
+ * A copy of a syntax tree without positions or layout, with text normalised and text left empty by that removed.
+ * Text starting at one of `midLine` keeps its leading whitespace. See `midLineStarts`.
+ */
+const normaliseTree = (
+	value: unknown,
+	midLine: ReadonlyMap<number, MidLine>,
+): unknown => {
 	if (Array.isArray(value)) {
 		return value
-			.map(normaliseTree)
+			.map((item) => normaliseTree(item, midLine))
 			.filter(
 				(item) =>
 					!(
@@ -647,20 +900,54 @@ const normaliseTree = (value: unknown): unknown => {
 			);
 	}
 	if (typeof value !== "object" || value === null) return value;
+	const node = value as { type?: unknown; span?: Span };
 	const copy: Record<string, unknown> = {};
 	for (const [key, item] of Object.entries(value)) {
 		if (key === "span" || key === "nameSpan" || key === "indent") continue;
 		copy[key] =
-			key === "value" && (value as { type?: unknown }).type === "Text"
-				? normaliseText(item as string)
-				: normaliseTree(item);
+			key === "value" && node.type === "Text"
+				? normaliseText(item as string, midLine.get(node.span?.start ?? -1))
+				: normaliseTree(item, midLine);
 	}
 	return copy;
 };
 
-/** The syntax tree as JSON, without the whitespace the formatter may change, so two trees can be compared. */
-const shape = (text: string): string =>
-	JSON.stringify(normaliseTree(parse(text, { isTest }).ast));
+/** A syntax tree as JSON, without the whitespace the formatter may change, so two trees can be compared. */
+const shape = (
+	value: TemplateNode | Statement,
+	midLine: ReadonlyMap<number, MidLine>,
+): string => JSON.stringify(normaliseTree(value, midLine));
+
+/**
+ * The lines in `unseen` whose rendered indentation formatting changes, as the safety check compares it: those in a
+ * top-level statement that differs once formatted. `formatEdits` keeps these, with the statement, as written.
+ */
+const movedLines = (
+	before: { body: readonly Statement[]; kinds: ReadonlyMap<number, MidLine> },
+	after: { body: readonly Statement[]; kinds: ReadonlyMap<number, MidLine> },
+	unseen: readonly number[],
+): number[] => {
+	// Formatting only changes whitespace, so the statements match one to one. Keep every line if they somehow don't.
+	if (before.body.length !== after.body.length) return [...unseen];
+	const moved: number[] = [];
+	let index = 0;
+	for (const [position, node] of before.body.entries()) {
+		const inside: number[] = [];
+		for (; index < unseen.length; index++) {
+			const start = unseen[index] as number;
+			if (start >= node.span.end) break;
+			if (start >= node.span.start) inside.push(start);
+		}
+		if (
+			inside.length > 0 &&
+			shape(node, before.kinds) !==
+				shape(after.body[position] as Statement, after.kinds)
+		) {
+			moved.push(...inside);
+		}
+	}
+	return moved;
+};
 
 /**
  * Works out the edits that format a template, in source order and never overlapping. Editors apply these so the cursor and undo history stay put. See `format` for what it throws.
@@ -686,20 +973,55 @@ export const formatEdits = (
 			`tabWidth must be a whole number of at least 1, but got ${tabWidth}`,
 		);
 	}
-	let edits = planEdits(text, scanParts(text).parts, {
-		useTabs: options.useTabs ?? true,
-		tabWidth,
-	});
+	const { parts, standalone } = scanControlled(text);
+	const before = midLinesOf(text, parts, standalone);
 	const range = options.range;
-	if (range) {
-		edits = edits.filter(
-			(edit) => edit.end >= range.start && edit.start <= range.end,
+	/** The edits, keeping lines starting at `starts` as written, with the top-level tags around them. */
+	const plan = (starts: readonly number[]) => {
+		const edits = planEdits(text, parts, keptRanges(parsed.ast.body, starts), {
+			useTabs: options.useTabs ?? true,
+			tabWidth,
+		});
+		return range
+			? edits.filter(
+					(edit) => edit.end >= range.start && edit.start <= range.end,
+				)
+			: edits;
+	};
+	const formatWith = (starts: readonly number[]) => {
+		const edits = plan(starts);
+		const formatted = applyEdits(text, edits);
+		const changed = parse(formatted, { isTest });
+		const scanned = scanControlled(formatted);
+		return {
+			edits,
+			changed,
+			kinds: midLinesOf(formatted, scanned.parts, scanned.standalone).kinds,
+		};
+	};
+
+	let result = formatWith(before.starts);
+	// Lines after unseen content usually render at a line start, so they stay as written only when formatting moves
+	// them. Keeping a statement leaves alone the lines it shares with the next, which can move another, so this repeats.
+	let kept = before.starts;
+	for (let unseen = before.unseen; result.changed.problems.length === 0;) {
+		const moved = movedLines(
+			{ body: parsed.ast.body, kinds: before.kinds },
+			{ body: result.changed.ast.body, kinds: result.kinds },
+			unseen,
 		);
+		if (moved.length === 0) break;
+		kept = [...kept, ...moved].sort((a, b) => a - b);
+		const done = new Set(moved);
+		unseen = unseen.filter((start) => !done.has(start));
+		result = formatWith(kept);
 	}
 
-	const formatted = applyEdits(text, edits);
-	const changed = parse(formatted, { isTest });
-	if (changed.problems.length > 0 || shape(formatted) !== shape(text)) {
+	const { edits, changed, kinds } = result;
+	if (
+		changed.problems.length > 0 ||
+		shape(changed.ast, kinds) !== shape(parsed.ast, before.kinds)
+	) {
 		throw new KilnFormatError(
 			"Formatting would have changed what this template renders, so nothing was changed. This is a bug in Kiln's formatter.",
 		);

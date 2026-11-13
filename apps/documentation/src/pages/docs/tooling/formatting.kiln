@@ -70,7 +70,7 @@ npx kiln format --check templates
 
 	<ul>
 		<li>one space either side of operators such as <code>==</code>, <code>+</code>, <code>~</code>, <code>??</code>, <code>=</code> and <code>=&gt;</code>, and of the <code>?</code> and <code>:</code> in <code>a ? b : c</code>.</li>
-		<li>no space around <code>.</code>, <code>?.</code>, <code>|</code> and <code>..</code>, so you get <code>post.title|upper</code> and <code>1..10</code>.</li>
+		<li>no space around <code>.</code>, <code>?.</code>, <code>|</code> and <code>..</code>, so you get <code>post.title|upper</code> and <code>1..10</code>. The one exception is a number after a <code>.</code> that follows another number: <code>1 . 5</code> becomes <code>1. 5</code>, since <code>1.5</code> would be a different number.</li>
 		<li>no space after <code>(</code> or <code>[</code> or before <code>)</code> or <code>]</code>, and none before a call's brackets: <code>range(1, 3)</code>.</li>
 		<li>a space after a comma, and after the colon in <code>name: value</code>, but not before them.</li>
 		<li>a space inside a hash's braces: <code>{ title: "Home" }</code>. An empty hash stays <code>{}</code>.</li>
@@ -95,6 +95,8 @@ npx kiln format --check templates
 		<li>The body of a <code>set</code> or <code>apply</code> whose tag shares its line with other content. Kiln keeps its whitespace, so changing it would change the value. When the tag stands on its own line, Kiln removes the body's shared indentation, and the formatter indents it.</li>
 		<li>Whitespace and blank lines before the first content in the file and after the last. They show wherever the template is placed, such as an icon included inside a link. A file ends with a line break only if it did before, and a file of only whitespace is left as it is.</li>
 		<li>Text inside attribute values.</li>
+		<li>Lines whose indentation can end up in the middle of a line of output, where it shows as a space between words. That happens when Kiln removes a tag's line and a trim marker or the end of a loop's body leaves the output mid-line, as with <code>&#123;{ word -}}</code> alone in a loop. The whole top-level tag around such a line is left as written, because the indentation Kiln removes inside a tag depends on every line in it.</li>
+		<li>Lines that may follow content the template can't see the end of: the line after an <code>include</code>, a component or a slot, which may not end with a line break, and the first line of a <code>set</code>, <code>macro</code>, <code>component</code> or <code>block</code> body, which renders after whatever comes before it where it is used. Such a line, and the top-level tag around it, is left as written only if formatting would add indentation where it renders none, or remove all it renders. Changing how much there is doesn't count, because HTML shows any run of spaces as one, and neither does a line that starts with a block tag such as <code>&lt;p&gt;</code> or <code>&lt;/td&gt;</code>, before which HTML shows no space.</li>
 		<li>The lines inside <code>&lt;script&gt;</code>, <code>&lt;style&gt;</code>, HTML comments and Kiln comments. They move with their opening line, but keep their own indentation relative to it.</li>
 	</ul>
 

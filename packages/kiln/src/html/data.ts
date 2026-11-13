@@ -767,6 +767,25 @@ const TABLE_PARTS = [
 	"tr",
 ];
 
+/**
+ * Elements that browsers show on a line or in a box of their own, so text either side of their tags doesn't join into
+ * one word: `FLOW`, and the parts of tables, selects, fieldsets and the document. Other elements, including custom ones,
+ * show inline.
+ */
+export const BLOCK = new Set([
+	...FLOW,
+	...TABLE_PARTS,
+	"td",
+	"th",
+	"optgroup",
+	"option",
+	"legend",
+	"html",
+	"head",
+	"title",
+	"body",
+]);
+
 /** Elements that only hold certain children. */
 export const ONLY_CHILDREN: Record<string, readonly string[]> = {
 	ul: ["li", ...SCRIPT_SUPPORTING],

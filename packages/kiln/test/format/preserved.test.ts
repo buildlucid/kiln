@@ -42,6 +42,50 @@ describe("format: what it leaves alone", () => {
 		);
 	});
 
+	test("leaves lines alone whose indentation may render mid-line, and the top-level tag around them", () => {
+		// Each iteration's indentation follows the previous word, which `-}}` leaves mid-line.
+		const loop = "<p>\n{% for w in words %}\n{{ w -}}\n{% endfor %}\n</p>";
+		expect(format(loop)).toBe(loop);
+		const indented =
+			"<h1>Tags</h1>\n  {% for w in words %}\n  {{ w -}}\n  {% endfor %}";
+		expect(format(indented)).toBe(indented);
+		// `b` follows `a`, as `{#-` removes the line break after it and Kiln removes the comment's line.
+		expect(format("<p>\na\n{#- note #}\nb\n</p>")).toBe(
+			"<p>\n\ta\n\t{#- note #}\nb\n</p>",
+		);
+	});
+
+	test("leaves a captured body alone when formatting would add or remove the space its first line renders after", () => {
+		// The value starts with the tag's own indentation, and is used after `a`.
+		const set =
+			"<p>\n{% set x %}\n    hello\n{% endset %}\n</p>\n<p>a{{ x }}</p>";
+		expect(format(set)).toBe(set);
+		// Here the value starts with a space either way, which HTML shows the same.
+		expect(
+			format("<div>\n  {% set x %}\n    hello\n  {% endset %}\n</div>"),
+		).toBe("<div>\n\t{% set x %}\n\t\thello\n\t{% endset %}\n</div>");
+		expect(format("{% macro f() %}\n    hello\n{% endmacro %}")).toBe(
+			"{% macro f() %}\n\thello\n{% endmacro %}",
+		);
+	});
+
+	test("leaves a line after an include alone when formatting would add or remove the space it renders after", () => {
+		// The include may not end with a line break, so `next` may follow its last word.
+		expect(format("<div>\n{% include 'inc' %}\nnext\n</div>")).toBe(
+			"<div>\n\t{% include 'inc' %}\nnext\n</div>",
+		);
+		expect(format("<div>\n  {% include 'inc' %}\n  next\n</div>")).toBe(
+			"<div>\n\t{% include 'inc' %}\n\tnext\n</div>",
+		);
+		// HTML shows no space before a block tag.
+		expect(format("<div>\n{% include 'inc' %}\n<p>next</p>\n</div>")).toBe(
+			"<div>\n\t{% include 'inc' %}\n\t<p>next</p>\n</div>",
+		);
+		const component =
+			"<p>a\n{% component 'c' %}\nhi\n{% endcomponent %}\nb</p>";
+		expect(format(component)).toBe(component);
+	});
+
 	test("leaves verbatim alone whatever trim markers its tags have", () => {
 		const source =
 			"<p>\na {%- verbatim -%}\n  {{ x }}  {%- endverbatim -%} b\n</p>";

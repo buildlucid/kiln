@@ -178,6 +178,23 @@ const gapBetween = (
 };
 
 /**
+ * Whether `pieces[index]`, a number after a `.`, would join the number before the `.` if printed against it, as `1 . 5`
+ * would read as `1.5`. A number right after `.` or `?.` is read as a whole number, so `items.0 . 1` can't join.
+ */
+const joinsNumber = (pieces: readonly Piece[], index: number): boolean => {
+	const number = pieces[index - 2];
+	const before = pieces[index - 3]?.text;
+	return (
+		pieces[index]?.type === "number" &&
+		pieces[index - 1]?.text === "." &&
+		number?.type === "number" &&
+		!number.text.includes(".") &&
+		before !== "." &&
+		before !== "?."
+	);
+};
+
+/**
  * Prints one output or tag with normalised spacing. Line breaks between tokens stay; each line after one is indented from `indent`, one step further or to match the brackets it sits inside, using `unit` per step.
  *
  * Returns null for a delimiter that never closed, which the formatter leaves as it is.
@@ -225,6 +242,7 @@ export const printDelimiter = (
 			}
 			out += `\n${indent}${unit.repeat(closers > 0 ? steps(closers) : Math.max(steps(0), 1))}`;
 		} else if (index === 0) out += " ";
+		else if (joinsNumber(pieces, index)) out += " ";
 		else {
 			out += gapBetween(
 				pieces[index - 1] as Piece,
