@@ -97,21 +97,35 @@ export const recordAddition = (
 /**
  * After a `flush` closes outlets, fails for content a part running ahead added to one of them before then. Every part
  * before the flush is done and in the log by now, so content outside the log comes after the flush in the template,
- * where adding to a closed outlet is an error.
+ * where adding to a closed outlet is an error. Content in the log is checked, so it is dropped from `late`.
  */
 export const checkLate = (state: RenderState): void => {
 	const late = state.late;
 	if (late === null) return;
-	const logged = new Set(additionsIn(state.additions ?? []));
-	for (const { addition, run, span } of late) {
-		if (logged.has(addition)) continue;
+	let kept: LateAddition[] | null = null;
+	for (const entry of late) {
+		if (inLog(entry.run.capture)) continue;
+		const { addition, run, span } = entry;
 		const mark = state.outlets?.get(addition.outlet);
-		if (mark === undefined || mark.content === null) continue;
 		// A repeat of a `once` tag that added before the flush adds nothing new.
-		if (addition.once !== null && state.once?.has(addition.once)) continue;
-		throw closedError(run, span, addition.outlet);
+		if (
+			mark !== undefined &&
+			mark.content !== null &&
+			(addition.once === null || !state.once?.has(addition.once))
+		) {
+			throw closedError(run, span, addition.outlet);
+		}
+		(kept ??= []).push(entry);
 	}
-	state.late = late.filter(({ addition }) => !logged.has(addition));
+	state.late = kept;
+};
+
+/** Whether additions made in `capture` are in the render's log: it and every capture around it are linked. */
+const inLog = (capture: Capture | null): boolean => {
+	for (let at = capture; at !== null; at = at.parent) {
+		if (!at.linked) return false;
+	}
+	return true;
 };
 
 const closedError = (run: Run, span: Span, outlet: string) =>

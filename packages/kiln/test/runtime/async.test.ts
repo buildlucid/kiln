@@ -530,6 +530,33 @@ describe("running at the same time with outlets", () => {
 		);
 	});
 
+	test("macro calls in one expression add in the page's order when their arguments wait", async () => {
+		const options = {
+			functions: { later },
+			templates: {
+				m: '{% macro f(x) %}{{ x }}{% add to "f" %}[{{ x }}]{% endadd %}{% endmacro %}',
+			},
+		};
+		const page = (expression: string) =>
+			`{% import "m" as m %}{% outlet "f" %}|{{ ${expression} }}`;
+		expect(
+			await render(page('m.f(later("A", 10)) ~ m.f(later("B", 1))'), options),
+		).toBe("[A][B]|AB");
+		expect(
+			await render(
+				page('[m.f(later("A", 10)), m.f(later("B", 1))]|join'),
+				options,
+			),
+		).toBe("[A][B]|AB");
+		// A call in an argument adds before the call it is passed to.
+		expect(
+			await render(
+				page('m.f(m.f(later("A", 10))) ~ m.f(later("B", 1))'),
+				options,
+			),
+		).toBe("[A][A][B]|AB");
+	});
+
 	test("an outlet in a part that runs early stands in its place", async () => {
 		const template =
 			'{{ later("a", 10) }}<h>{% outlet "o" %}</h>{{ later("b") }}{% add to "o" %}x{% endadd %}';
@@ -577,6 +604,12 @@ describe("running at the same time with outlets", () => {
 		expect(await errorCode(template, { functions: { later } })).toBe(
 			"outlet-closed",
 		);
+	});
+
+	test("content added early after a flush can go to an outlet further down", async () => {
+		const template =
+			'{% for n in [1, 2] %}{% if n == 1 %}{{ later("x", 10) }}{% flush %}{% else %}{% add to "o" %}y{% endadd %}{% endif %}{% endfor %}[{% outlet "o" %}]{% flush %}';
+		expect(await render(template, { functions: { later } })).toBe("x[y]");
 	});
 
 	test("a streamed render sends the page in order", async () => {

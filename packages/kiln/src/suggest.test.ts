@@ -20,4 +20,12 @@ describe("suggest", () => {
 		expect(suggest("x", ["title"])).toBeUndefined();
 		expect(suggest("title", ["title"])).toBeUndefined();
 	});
+
+	test("suggests nothing for a name over 64 characters", () => {
+		const name = "a".repeat(65);
+		expect(suggest(name, [`${name}b`])).toBeUndefined();
+		expect(suggest("a".repeat(64), [`${"a".repeat(64)}b`])).toBe(
+			`Did you mean "${"a".repeat(64)}b"?`,
+		);
+	});
 });

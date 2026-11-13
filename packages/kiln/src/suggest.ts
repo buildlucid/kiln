@@ -23,17 +23,25 @@ const distance = (a: string, b: string): number => {
 	return at(a.length, b.length);
 };
 
+/** Names longer than this get no hint, since each candidate costs the product of the two lengths to compare. */
+const MAX_NAME_LENGTH = 64;
+
 /** Returns a `Did you mean "x"?` hint for the closest candidate, or undefined if none is close. */
 export const suggest = (
 	name: string,
 	candidates: Iterable<string>,
 ): string | undefined => {
+	if (name.length > MAX_NAME_LENGTH) return undefined;
+	const lower = name.toLowerCase();
 	let best: string | undefined;
 	// One more than the largest distance allowed, so the first of several equally close candidates wins.
 	let bestDistance = Math.max(1, Math.floor(name.length / 3)) + 1;
 	for (const candidate of candidates) {
 		if (candidate === name) continue;
-		const score = distance(name.toLowerCase(), candidate.toLowerCase());
+		const other = candidate.toLowerCase();
+		// The distance is at least the difference in length, so a candidate too long or short can't be closer.
+		if (Math.abs(other.length - lower.length) >= bestDistance) continue;
+		const score = distance(lower, other);
 		if (score < bestDistance) {
 			best = candidate;
 			bestDistance = score;

@@ -2761,11 +2761,12 @@ class Compiler {
 				);
 			} else positional.push(this.#expr(arg.value));
 		}
-		const values = evalAll([...positional, ...named]);
+		const args = [...positional, ...named];
+		const values = evalAll(args);
 		const count = positional.length;
 		const span = node.span;
 
-		const invoke = (run: Run, list: unknown[]) => {
+		const invoke = (run: Run, list: unknown[], capture?: Capture) => {
 			const macro = resolve(run);
 			if (!macro) {
 				throw fail(run, span, "unknown-macro", `${label} does not exist`);
@@ -2777,12 +2778,31 @@ class Compiler {
 					setOwn(namedValues, namedNames[i] as string, list[count + i]);
 				}
 			}
-			return callMacro(run, span, macro, list.slice(0, count), namedValues);
+			return callMacro(
+				run,
+				span,
+				macro,
+				list.slice(0, count),
+				namedValues,
+				capture,
+			);
 		};
 
+		if (!args.some((arg) => arg.async)) {
+			return {
+				ev: (run, scope) => invoke(run, values(run, scope) as unknown[]),
+				async: true,
+			};
+		}
 		return {
-			ev: (run, scope) =>
-				after(values(run, scope), (list) => invoke(run, list)),
+			// Arguments that wait could let a later call start first, so the call takes its place among the outlets'
+			// additions before its arguments are worked out, and they are worked out inside it.
+			ev: (run, scope) => {
+				const capture = startCapture(run);
+				return after(values(run.within(capture), scope), (list) =>
+					invoke(run, list, capture),
+				);
+			},
 			async: true,
 		};
 	}
@@ -3674,16 +3694,21 @@ export const loopItems = (
 	) {
 		const values: unknown[] = [];
 		const limit = run.state.maxSteps;
-		for (const item of value as Iterable<unknown>) {
-			values.push(item);
-			if (values.length > limit) {
-				throw fail(
-					run,
-					span,
-					"limit-steps",
-					"Iterable has more items than the step limit",
-				);
+		try {
+			for (const item of value as Iterable<unknown>) {
+				values.push(item);
+				if (values.length > limit) {
+					throw fail(
+						run,
+						span,
+						"limit-steps",
+						"Iterable has more items than the step limit",
+					);
+				}
 			}
+		} catch (error) {
+			// Your iterable threw. The step limit's error is located already.
+			throw locate(run, span, error, "Looping over the value");
 		}
 		return { values, keys: null };
 	}

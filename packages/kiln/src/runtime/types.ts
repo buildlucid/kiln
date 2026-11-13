@@ -329,10 +329,14 @@ export type Section = {
 export class Capture {
 	/** The additions made in it, and the captures started in it, in order. Made when the first is. */
 	additions: (Addition | Capture)[] | null = null;
+	/** Whether it is in `outer` yet. One running ahead goes in once the part before it is done. */
+	linked = true;
 
 	constructor(
 		/** The log of the capture or render it started in. */
 		readonly outer: (Addition | Capture)[],
+		/** The capture it started in, whose log is `outer`, or null for the render's. */
+		readonly parent: Capture | null,
 		/** The innermost cached section it is in, or null. */
 		readonly section: Section | null,
 		/**
@@ -354,6 +358,7 @@ export const startCapture = (run: Run, section?: Section): Capture => {
 	const outer = additionLog(run);
 	const capture = new Capture(
 		outer,
+		run.capture,
 		section ?? run.capture?.section ?? null,
 		run.capture?.behind ?? null,
 	);

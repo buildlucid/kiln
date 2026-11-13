@@ -221,6 +221,17 @@ describe("island", () => {
 		).toBe("type-error");
 	});
 
+	test("refuses props nested more than 1000 levels deep", async () => {
+		let data: unknown = [1];
+		for (let i = 0; i < 1000; i++) data = [data];
+		expect(
+			await errorCode(
+				'{% island "components/stock" with { id: data } %}{% endisland %}',
+				{ templates, context: { data } },
+			),
+		).toBe("too-deep");
+	});
+
 	test("counts every item in its props against maxSteps", async () => {
 		const nested = "{% set x = [x, x] %}".repeat(14);
 		const template = `{% set x = 1 %}${nested}{% island "components/stock" with { id: x } %}{% endisland %}`;
@@ -345,6 +356,24 @@ describe("island", () => {
 				'<template><p>B</p></template><kiln-island fill="2"></kiln-island>',
 				'<template><p>A</p></template><kiln-island fill="1"></kiln-island>',
 			]);
+		});
+
+		test("adds to its own outlets, not the page's, even while the page waits", async () => {
+			const { slow, resolve } = waiting();
+			const stream = renderStream(
+				'{% outlet "head" %}|{{ slow("a") }}{% island "own" %}f{% endisland %}',
+				{
+					templates: {
+						own: '{% add to "head" %}page{% endadd %}{% add to "own" %}mine{% endadd %}I{% outlet "own" %}',
+					},
+					functions: { slow },
+					islands: streamIslands({ script: false }),
+				},
+			);
+			setTimeout(() => resolve("a", "A"), 5);
+			expect((await readParts(await stream)).join("")).toBe(
+				'|A<kiln-island stream="1">f</kiln-island><template>Imine</template><kiln-island fill="1"></kiln-island>',
+			);
 		});
 
 		test("renders islands in place with render", async () => {

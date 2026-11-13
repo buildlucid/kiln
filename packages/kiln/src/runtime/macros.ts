@@ -12,6 +12,7 @@ import {
 } from "./render.js";
 import { childScope } from "./scope.js";
 import {
+	type Capture,
 	type CompiledMacro,
 	emptyOut,
 	endCapture,
@@ -21,6 +22,8 @@ import {
 
 /**
  * Calls a macro: binds arguments to parameters in a scope that holds only globals, renders the body and returns it as markup.
+ * A call whose arguments waited passes the capture it started before working them out, to keep its place in the order
+ * of outlets' content.
  */
 export const callMacro = (
 	run: Run,
@@ -28,6 +31,7 @@ export const callMacro = (
 	macro: CompiledMacro,
 	positional: readonly unknown[],
 	named: Readonly<Record<string, unknown>> | null,
+	capture?: Capture,
 ): Markup | Promise<Markup> => {
 	step(run, span);
 	const state = run.state;
@@ -76,7 +80,7 @@ export const callMacro = (
 	}
 
 	// A capture of its own, since a macro can render alongside other expressions while promises are pending.
-	const capture = startCapture(run);
+	capture ??= startCapture(run);
 	const macroRun = new Run(
 		state,
 		macro.template,

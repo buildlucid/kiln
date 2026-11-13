@@ -1,6 +1,6 @@
 import type { Effects } from "../compiler/effects.js";
 import type { Span } from "../source.js";
-import { moveOutlets } from "./outlets.js";
+import { type Addition, moveOutlets } from "./outlets.js";
 import { write } from "./render.js";
 import { ownerOf } from "./scope.js";
 import {
@@ -41,6 +41,12 @@ const NOTHING = (): void => {};
 export const mayRunAhead = (state: RenderState): boolean =>
 	state.ahead < MAX_AHEAD;
 
+/** Puts a capture that ran ahead in its place in the log, once the part before it is done. */
+const link = (log: (Addition | Capture)[], capture: Capture): void => {
+	log.push(capture);
+	capture.linked = true;
+};
+
 /**
  * Starts `rest` while `pending`, the promise of the part before it, waits, and returns a promise for both. Rejects with
  * the part's error when it fails, or else with the rest's, after both settle, so a failed render has nothing still
@@ -57,10 +63,11 @@ export const runAhead = (
 	state.ahead++;
 	const log = additionLog(run);
 	const outer = run.capture;
-	const capture = new Capture(log, outer?.section ?? null, {
+	const capture = new Capture(log, outer, outer?.section ?? null, {
 		part: pending,
 		previous: outer?.behind ?? null,
 	});
+	capture.linked = false;
 	const ahead: Out = { s: "", ahead: out.ahead ?? { base: out, size: 0 } };
 	return new Promise<void>((resolve, reject) => {
 		let left = 2;
@@ -83,11 +90,11 @@ export const runAhead = (
 		// the rest starts, so it is in place before anything in the rest that waits for the part.
 		pending.then(
 			() => {
-				log.push(capture);
+				link(log, capture);
 				settle();
 			},
 			(error: unknown) => {
-				log.push(capture);
+				link(log, capture);
 				// The part comes first in the template, so its error wins.
 				failure = { error };
 				settle();
@@ -319,7 +326,7 @@ export const passesFrom = (
 			settled[at] = true;
 			// Each segment's capture goes in the log once the part before it is done, after every capture before it.
 			while (linked < captures.length && settled[linked] === true) {
-				log.push(captures[linked++] as Capture);
+				link(log, captures[linked++] as Capture);
 			}
 			if (--left === 0) finish();
 		};
@@ -333,7 +340,8 @@ export const passesFrom = (
 	while (index < to) {
 		const at = segments.length + 1;
 		state.ahead++;
-		const capture = new Capture(log, section, behind);
+		const capture = new Capture(log, outer, section, behind);
+		capture.linked = false;
 		const segment: Out = { s: "", ahead: group };
 		const segmentRun = run.within(capture);
 		segments.push(segment);

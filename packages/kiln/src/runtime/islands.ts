@@ -16,7 +16,7 @@ import {
 	RenderState,
 	type Run,
 } from "./types.js";
-import { isPlainObject, typeName } from "./values.js";
+import { isPlainObject, MAX_DATA_DEPTH, typeName } from "./values.js";
 
 /*
  * Server islands.
@@ -147,6 +147,7 @@ export const islandProps = (
 	const copyHash = (
 		hash: Record<string, unknown> | Map<unknown, unknown>,
 		path: string,
+		depth: number,
 	): Record<string, JsonValue> => {
 		const result: Record<string, JsonValue> = {};
 		const entries = hash instanceof Map ? [...hash] : Object.entries(hash);
@@ -156,11 +157,12 @@ export const islandProps = (
 				throw invalid(path, "a hash with a key that isn't a string");
 			}
 			if (BLOCKED_NAMES.has(key)) continue;
-			result[key] = copy(item, path === "" ? key : `${path}.${key}`);
+			result[key] = copy(item, path === "" ? key : `${path}.${key}`, depth + 1);
 		}
 		return result;
 	};
-	const copy = (item: unknown, path: string): JsonValue => {
+	// `depth` is how many lists and hashes deep `item` is, counting itself, as `json` counts them.
+	const copy = (item: unknown, path: string, depth: number): JsonValue => {
 		if (item === null || item === undefined) return null;
 		if (typeof item === "string" || typeof item === "boolean") return item;
 		if (typeof item === "number") {
@@ -181,11 +183,19 @@ export const islandProps = (
 			throw invalid(path, `a ${typeName(item)}`);
 		}
 		if (seen.has(item)) throw invalid(path, "a value that contains itself");
+		if (depth > MAX_DATA_DEPTH) {
+			throw fail(
+				run,
+				span,
+				"too-deep",
+				`"island" props cannot be nested more than ${MAX_DATA_DEPTH} levels deep`,
+			);
+		}
 		seen.add(item);
 		if (Array.isArray(item)) charge(item.length);
 		const result = Array.isArray(item)
-			? item.map((entry, index) => copy(entry, `${path}[${index}]`))
-			: copyHash(item, path);
+			? item.map((entry, index) => copy(entry, `${path}[${index}]`, depth + 1))
+			: copyHash(item, path, depth);
 		seen.delete(item);
 		return result;
 	};
@@ -193,7 +203,7 @@ export const islandProps = (
 	if (!(value instanceof Map) && !isPlainObject(value)) {
 		throw invalid("", `a ${typeName(value)}, not a hash`);
 	}
-	return copyHash(value, "");
+	return copyHash(value, "", 1);
 };
 
 /** A 64-bit hash of `text` as 16 hex digits: two 32-bit multiply-xor lanes, mixed together at the end. */
@@ -305,7 +315,8 @@ export const streamIsland = (
 				null,
 				passed,
 				null,
-				run,
+				// Outside any capture, so the island adds to its own outlets, not to the page's.
+				run.within(null),
 				span,
 			),
 		)

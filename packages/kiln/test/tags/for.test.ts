@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vite-plus/test";
-import { errorCode, errorCodes, later, render } from "../helpers.js";
+import {
+	errorCode,
+	errorCodes,
+	later,
+	render,
+	renderError,
+} from "../helpers.js";
 
 describe("for", () => {
 	test("loops over array items", async () => {
@@ -46,6 +52,25 @@ describe("for", () => {
 		expect(
 			await render("{% for v in map %}{{ v }}{% endfor %}", { context }),
 		).toBe("ab");
+	});
+
+	test("an iterable that throws stops the render at the loop", async () => {
+		const original = new Error("closed");
+		class Rows {
+			[Symbol.iterator](): Iterator<unknown> {
+				throw original;
+			}
+		}
+		const error = await renderError(
+			"{{ a.b }}\n{% for row in rows %}{% endfor %}",
+			{ context: { a: { b: 1 }, rows: new Rows() } },
+		);
+		expect(error).toMatchObject({
+			code: "host-error",
+			line: 2,
+			column: 1,
+			cause: original,
+		});
 	});
 
 	test("cannot loop over an async iterable", async () => {

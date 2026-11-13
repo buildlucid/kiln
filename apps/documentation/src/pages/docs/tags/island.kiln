@@ -28,7 +28,7 @@
 	<h2>Props</h2>
 
 	<ul>
-		<li>Props must be JSON values: null, booleans, numbers, strings, lists and hashes. Pass dates as strings or timestamps. The rule is the same when islands render in place, so a template that works in development also works deferred.</li>
+		<li>Props must be JSON values: null, booleans, numbers, strings, lists and hashes. Pass dates as strings or timestamps. Props nested more than 1,000 levels deep give a <code>too-deep</code> error. The rule is the same when islands render in place, so a template that works in development also works deferred.</li>
 		<li>The island only sees its props and globals, like a component.</li>
 		<li>An island has no slots. The content inside the tag is only the fallback, and it renders in the caller's scope.</li>
 		<li>A deferred or streamed island renders on its own, so it can't <a href="/docs/tags/outlet/">add to the page's outlets</a>.</li>
