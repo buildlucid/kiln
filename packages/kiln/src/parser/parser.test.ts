@@ -138,4 +138,17 @@ describe("parser", () => {
 			},
 		]);
 	});
+
+	test("else and component bodies can hold any number of statements", () => {
+		// More than fit in one function call's arguments.
+		const many = "{{ a }}".repeat(130_000);
+		for (const template of [
+			`{% if a %}x{% else %}${many}{% endif %}`,
+			`{% component "card" %}${many}{% endcomponent %}`,
+		]) {
+			const { ast, problems } = parse(template, options);
+			expect(problems).toEqual([]);
+			expect(ast.body).toHaveLength(1);
+		}
+	});
 });

@@ -70,6 +70,20 @@ describe("check across templates", () => {
 		).toEqual(["missing-template", "missing-template", "missing-template"]);
 	});
 
+	test("reports template names that rendering rejects", async () => {
+		expect(
+			await codes(
+				'{% include "" %}{% include "../x" ignore missing %}{% component "/c" %}{% endcomponent %}{% island "" %}{% endisland %}',
+			),
+		).toEqual([
+			"invalid-template-name",
+			"invalid-template-name",
+			"invalid-template-name",
+			"invalid-template-name",
+		]);
+		expect(await codes('{% extends "" %}')).toEqual(["invalid-template-name"]);
+	});
+
 	test("accepts any key for a template with a rest prop, but still needs its props", async () => {
 		expect(
 			await codes('{% include "link" with { href: "/", class: "x" } %}'),
@@ -150,6 +164,19 @@ describe("check across templates", () => {
 			{ code: "undeclared-variable", severity: "warning" },
 		]);
 		expect(diagnostics[0]?.message).toContain('Did you mean "title"?');
+	});
+
+	test("doesn't warn about names inside a with whose keys can't be known", async () => {
+		expect(
+			await codes(
+				"{% props data %}{% with data %}{{ heading }}{% endwith %}{% with { ...data } %}{{ heading }}{% endwith %}",
+			),
+		).toEqual([]);
+		expect(
+			await codes(
+				"{% props data %}{% with { title: 1 } %}{{ heading }}{% endwith %}",
+			),
+		).toEqual(["undeclared-variable"]);
 	});
 
 	test("warns about names a macro reads that aren't its parameters or globals", async () => {

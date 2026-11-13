@@ -1,5 +1,5 @@
 import { analyzeTemplate, childStatements, type Reads } from "./analyzer.js";
-import { createDiagnostic, type Diagnostic } from "./errors.js";
+import { createDiagnostic, type Diagnostic, KilnIssue } from "./errors.js";
 import { resolveTemplateName } from "./names.js";
 import type { Expression, HashEntry, Statement } from "./parser/ast.js";
 import type {
@@ -87,6 +87,20 @@ export const checkReferences = async (
 	};
 	const ownProps = propsOf(template);
 
+	/** The resolved name of a template written as a plain string. Reports a name rendering would reject. */
+	const named = (expression: Expression): string | null => {
+		if (expression.type !== "Literal" || typeof expression.value !== "string") {
+			return null;
+		}
+		try {
+			return resolveTemplateName(expression.value, template.name);
+		} catch (error) {
+			if (!(error instanceof KilnIssue)) throw error;
+			report(error.code, error.message, expression.span);
+			return null;
+		}
+	};
+
 	/** Loads a named template, reporting it when it doesn't exist. */
 	const use = async (name: string, span: Span, optional = false) => {
 		const used = await env.load(name);
@@ -99,7 +113,7 @@ export const checkReferences = async (
 	const call = async (
 		node: Extract<Statement, { type: "Include" | "Component" | "Island" }>,
 	) => {
-		const name = literalName(node.template, template.name);
+		const name = named(node.template);
 		if (!name) return;
 		const used = await use(
 			name,
@@ -160,7 +174,7 @@ export const checkReferences = async (
 	// A page with `props` accepts only those, so its layouts can only get props it declares or sets. With a rest prop
 	// it accepts anything, so they can get any prop.
 	const layouts = async (node: Extract<Statement, { type: "Extends" }>) => {
-		let name = literalName(node.template, template.name);
+		let name = named(node.template);
 		if (!name) return;
 		let layout = await use(name, node.template.span);
 		if (!ownProps || ownProps.rest !== null || !env.strict) return;

@@ -156,26 +156,28 @@ export const analyzeTemplate = (
 	};
 
 	// Scopes of declared names, innermost last. `null` marks where an isolated scope, such as a macro's, begins. Names
-	// outside it can't be seen.
-	const scopes: (Set<string> | null)[] = [new Set()];
+	// outside it can't be seen. `"any"` is a scope that may declare any name, such as `with data`'s.
+	const root = new Set<string>();
+	const scopes: (Set<string> | "any" | null)[] = [root];
 	const declared = (name: string) => {
 		for (let i = scopes.length - 1; i >= 0; i--) {
 			const scope = scopes[i];
 			if (scope === null) break;
-			if (scope?.has(name)) return true;
+			if (scope === "any" || scope?.has(name)) return true;
 		}
 		return name in globals;
 	};
 	const declare = (name: string) => {
-		if (!declared(name)) scopes[scopes.length - 1]?.add(name);
+		const scope = scopes[scopes.length - 1];
+		if (!declared(name) && scope instanceof Set) scope.add(name);
 	};
 	const withScope = (
-		names: Iterable<string>,
+		names: readonly string[] | "any",
 		work: () => void,
 		isolated = false,
 	) => {
 		if (isolated) scopes.push(null);
-		scopes.push(new Set(names));
+		scopes.push(names === "any" ? names : new Set(names));
 		work();
 		scopes.pop();
 		if (isolated) scopes.pop();
@@ -206,16 +208,22 @@ export const analyzeTemplate = (
 
 	// A guarded expression, such as the left of `??`, is null rather than an error when its variable is missing.
 	const guarded = (node: Expression): void => {
-		if (node.type === "Name") read(node.name, node.span, true);
-		else if (node.type === "Member") {
-			guarded(node.object);
-			if (node.property.type !== "Literal") expression(node.property);
-		} else if (node.type === "OptionalChain") guarded(node.expression);
-		else expression(node);
+		if (depth >= MAX_DEPTH) return;
+		depth++;
+		try {
+			if (node.type === "Name") read(node.name, node.span, true);
+			else if (node.type === "Member") {
+				guarded(node.object);
+				if (node.property.type !== "Literal") expression(node.property);
+			} else if (node.type === "OptionalChain") guarded(node.expression);
+			else expression(node);
+		} finally {
+			depth--;
+		}
 	};
 
 	// A template that outputs slots, or extends a layout that may, gets a `slots` hash.
-	if (template.slotNames.length > 0 || template.parent) scopes[0]?.add("slots");
+	if (template.slotNames.length > 0 || template.parent) root.add("slots");
 
 	// Exports run without the template's variables, and the compiler reports what they can't read.
 	let inExport = false;
@@ -429,17 +437,24 @@ export const analyzeTemplate = (
 				return;
 			case "With": {
 				expression(node.value);
-				const names =
-					node.value.type === "Hash"
-						? node.value.entries.flatMap((entry) =>
-								entry.type === "Property" &&
-								entry.key.type === "Literal" &&
-								typeof entry.key.value === "string"
-									? [entry.key.value]
-									: [],
-							)
-						: [];
-				withScope(names, () => statements(node.body));
+				// The keys of a hash written out in full. Any others, such as `with data`'s, can't be known.
+				const names: string[] = [];
+				for (const entry of node.value.type === "Hash"
+					? node.value.entries
+					: []) {
+					if (
+						entry.type !== "Property" ||
+						entry.key.type !== "Literal" ||
+						typeof entry.key.value !== "string"
+					) {
+						break;
+					}
+					names.push(entry.key.value);
+				}
+				const known =
+					node.value.type === "Hash" &&
+					names.length === node.value.entries.length;
+				withScope(known ? names : "any", () => statements(node.body));
 				return;
 			}
 			case "Add":

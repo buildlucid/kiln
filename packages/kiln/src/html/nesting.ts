@@ -20,23 +20,6 @@ import type { Report } from "./options.js";
 import type { StartTag, Tag } from "./scanner.js";
 import { valueOf } from "./tags.js";
 
-/**
- * An open element. An empty name marks where Kiln doesn't know what is open: the bottom of the list, since a
- * template's content could end up anywhere, and wherever `if` branches left different elements open.
- */
-type Entry = { name: string; children: number };
-
-/**
- * What is known at one point in a template: the open elements, innermost last, and the last heading's level.
- * `endedParagraph` is the block that last ended an open `<p>`, such as the `<div>` in `<p>Text<div>`. That is valid
- * HTML, unless a `</p>` follows, which shows the paragraph was meant to hold the block.
- */
-type State = {
-	open: Entry[];
-	heading: number | null;
-	endedParagraph: StartTag | null;
-};
-
 const UNKNOWN = "";
 
 /** Elements that stop the parser looking for an open `<a>` to end. */
@@ -50,17 +33,164 @@ const FORMATTING_MARKERS = new Set([
 	"th",
 ]);
 
+const TABLE_STOPS = new Set(["table", "template", "html"]);
+const ROW_STOPS = new Set(["tr", ...TABLE_STOPS]);
+const SECTION_STOPS = new Set(["thead", "tbody", "tfoot", ...TABLE_STOPS]);
+
+/**
+ * The searches the rules make through the open elements, innermost first. Each ends at the first element it accepts,
+ * which the rule then reads. Searches for an element to end, as the HTML parser makes, also end at an unknown element.
+ */
+const SEARCHES = {
+	li: (name: string) => name === "li" || name === UNKNOWN || SPECIAL.has(name),
+	definition: (name: string) =>
+		name === "dd" || name === "dt" || name === UNKNOWN || SPECIAL.has(name),
+	cell: (name: string) =>
+		name === "td" || name === "th" || name === UNKNOWN || ROW_STOPS.has(name),
+	row: (name: string) =>
+		name === "tr" || name === UNKNOWN || SECTION_STOPS.has(name),
+	section: (name: string) =>
+		name === "thead" ||
+		name === "tbody" ||
+		name === "tfoot" ||
+		name === UNKNOWN ||
+		TABLE_STOPS.has(name),
+	a: (name: string) =>
+		name === "a" || name === UNKNOWN || FORMATTING_MARKERS.has(name),
+	button: (name: string) =>
+		name === "button" || name === UNKNOWN || BUTTON_SCOPE.has(name),
+	paragraph: (name: string) =>
+		name === "p" || name === UNKNOWN || BUTTON_SCOPE.has(name),
+	// Searches of the ancestors Kiln knows of, up to the nearest `<template>`.
+	form: (name: string) => name === "form" || name === "template",
+	label: (name: string) => name === "label" || name === "template",
+	interactive: (name: string) =>
+		name === "a" || name === "button" || name === "template",
+	headerOrFooter: (name: string) =>
+		name === "header" || name === "footer" || name === "template",
+	notMainParent: (name: string) =>
+		name === "template" ||
+		(name !== UNKNOWN && !MAIN_PARENTS.has(name) && !name.includes("-")),
+	// The nearest element that decides what may go here: transparent elements such as `<a>` pass it to their parent.
+	container: (name: string) => !TRANSPARENT.has(name),
+};
+type Search = keyof typeof SEARCHES;
+
+/**
+ * An open element, which states share. An empty name marks where Kiln doesn't know what is open: the bottom, since a
+ * template's content could end up anywhere, and wherever `if` branches left different elements open.
+ */
+type Entry = {
+	readonly name: string;
+	readonly parent: Entry | null;
+	/** How many elements are open below this one. */
+	readonly depth: number;
+	/** Where searches from here end, once asked. Kept so no search walks an element twice. */
+	readonly found: Partial<Record<Search, Entry>>;
+};
+
+const entry = (name: string, parent: Entry | null): Entry => ({
+	name,
+	parent,
+	depth: parent ? parent.depth + 1 : 0,
+	found: {},
+});
+
+/** Where `search` from `from` ends. The bottom ends every search. */
+const find = (from: Entry, search: Search): Entry => {
+	const accepts = SEARCHES[search];
+	let at = from;
+	let found = at.found[search];
+	while (found === undefined) {
+		if (at.parent === null || accepts(at.name)) found = at;
+		else {
+			at = at.parent;
+			found = at.found[search];
+		}
+	}
+	for (let walked = from; walked !== at; walked = walked.parent as Entry) {
+		walked.found[search] = found;
+	}
+	at.found[search] = found;
+	return found;
+};
+
+/**
+ * What is known at one point in a template: the innermost open element, whether it holds anything yet, how many of each
+ * element are open, and the last heading's level. Elements below the innermost always hold something.
+ * `endedParagraph` is the block that last ended an open `<p>`, such as the `<div>` in `<p>Text<div>`. That is valid
+ * HTML, unless a `</p>` follows, which shows the paragraph was meant to hold the block.
+ *
+ * States copied for branches share `counts` until one of them changes it.
+ */
+type State = {
+	top: Entry;
+	hasChildren: boolean;
+	counts: Map<string, number>;
+	ownsCounts: boolean;
+	heading: number | null;
+	endedParagraph: StartTag | null;
+};
+
 const fresh = (): State => ({
-	open: [{ name: UNKNOWN, children: 0 }],
+	top: entry(UNKNOWN, null),
+	hasChildren: false,
+	counts: new Map(),
+	ownsCounts: true,
 	heading: null,
 	endedParagraph: null,
 });
 
-const copy = (state: State): State => ({
-	open: state.open.map((entry) => ({ ...entry })),
-	heading: state.heading,
-	endedParagraph: state.endedParagraph,
-});
+const copy = (state: State): State => {
+	state.ownsCounts = false;
+	return { ...state };
+};
+
+const count = (state: State, name: string, change: number) => {
+	if (!state.ownsCounts) {
+		state.counts = new Map(state.counts);
+		state.ownsCounts = true;
+	}
+	state.counts.set(name, (state.counts.get(name) ?? 0) + change);
+};
+
+const push = (state: State, name: string) => {
+	state.top = entry(name, state.top);
+	state.hasChildren = false;
+	count(state, name, 1);
+};
+
+/** Ends `open` and the elements inside it. */
+const popThrough = (state: State, open: Entry) => {
+	for (let at = state.top; at !== open.parent; at = at.parent as Entry) {
+		count(state, at.name, -1);
+	}
+	state.top = open.parent as Entry;
+	state.hasChildren = true;
+};
+
+/** The element `search` ends at, when `matches` accepts it. Searches never end at the bottom, which is unknown. */
+const findOpen = (
+	state: State,
+	search: Search,
+	matches: (name: string) => boolean,
+): Entry | null => {
+	const found = find(state.top, search);
+	return found.depth > 0 && matches(found.name) ? found : null;
+};
+
+/** How many of the leading open elements two states, which come from one state, agree on. */
+const agreeing = (a: Entry, b: Entry): number => {
+	while (a.depth > b.depth) a = a.parent as Entry;
+	while (b.depth > a.depth) b = b.parent as Entry;
+	let same = a.depth + 1;
+	while (a !== b) {
+		if (a.name !== b.name) same = a.depth;
+		a = a.parent as Entry;
+		b = b.parent as Entry;
+	}
+	return same;
+};
 
 const levelOf = (name: string) =>
 	HEADINGS.has(name) ? Number(name.slice(1)) : null;
@@ -136,22 +266,23 @@ export const checkNesting = (
 	/** Combines the states that branches end in. What they disagree on becomes unknown. */
 	const merge = (state: State, ends: State[]) => {
 		const [first, ...rest] = ends as [State, ...State[]];
-		let shared = first.open.length;
+		const length = first.top.depth + 1;
+		let shared = length;
 		for (const end of rest) {
-			let same = 0;
-			while (
-				same < Math.min(shared, end.open.length) &&
-				end.open[same]?.name === first.open[same]?.name
-			) {
-				same++;
-			}
-			shared = same;
+			shared = Math.min(shared, agreeing(first.top, end.top));
 		}
 		const agree =
-			ends.every((end) => end.open.length === shared) &&
-			first.open.length === shared;
-		state.open = first.open.slice(0, shared);
-		if (!agree) state.open.push({ name: UNKNOWN, children: 0 });
+			ends.every((end) => end.top.depth + 1 === shared) && length === shared;
+		state.top = first.top;
+		state.hasChildren = first.hasChildren;
+		state.counts = first.counts;
+		state.ownsCounts = first.ownsCounts;
+		if (shared < length) {
+			let lowest = first.top;
+			while (lowest.depth > shared) lowest = lowest.parent as Entry;
+			popThrough(state, lowest);
+		}
+		if (!agree) push(state, UNKNOWN);
 		state.heading = ends.every((end) => end.heading === first.heading)
 			? first.heading
 			: null;
@@ -164,85 +295,59 @@ export const checkNesting = (
 
 	/** Content Kiln can't see, such as an include or an output. It may hold headings unless its parent can't. */
 	const hole = (state: State, mayHoldHeadings: boolean) => {
-		const top = state.open.at(-1) as Entry;
-		top.children++;
+		state.hasChildren = true;
 		if (mayHoldHeadings) state.heading = null;
 	};
 
-	/** The nearest open element that decides what may go here: transparent elements such as `<a>` pass it to their parent. */
-	const container = (state: State) => {
-		for (let i = state.open.length - 1; i >= 0; i--) {
-			const entry = state.open[i] as Entry;
-			if (!TRANSPARENT.has(entry.name)) return entry;
-		}
-		return state.open[0] as Entry;
-	};
-
-	const popThrough = (state: State, index: number) => {
-		state.open.length = index;
-	};
-
-	/** The index of the innermost open element matching `names`, looking no further than an element in `stop`. */
-	const findOpen = (
+	/** Ends the innermost open element `search` ends at, when `matches` accepts it. */
+	const close = (
 		state: State,
-		names: ReadonlySet<string> | readonly string[],
-		stop: (name: string) => boolean,
+		search: Search,
+		matches: (name: string) => boolean,
 	) => {
-		const has = (name: string) =>
-			"has" in names ? names.has(name) : names.includes(name);
-		for (let i = state.open.length - 1; i > 0; i--) {
-			const name = (state.open[i] as Entry).name;
-			if (has(name)) return i;
-			if (name === UNKNOWN || stop(name)) return -1;
-		}
-		return -1;
+		const open = findOpen(state, search, matches);
+		if (open) popThrough(state, open);
 	};
+
+	const isCell = (name: string) => name === "td" || name === "th";
+	const isSection = (name: string) =>
+		name === "thead" || name === "tbody" || name === "tfoot";
 
 	/** Ends open elements the way the HTML parser does when `name` starts, for end tags that can be left out. */
 	const impliedEnds = (state: State, name: string) => {
-		const close = (names: readonly string[], stop: readonly string[]) => {
-			const index = findOpen(state, names, (open) => stop.includes(open));
-			if (index > 0) popThrough(state, index);
-		};
-		const tableStops = ["table", "template", "html"];
-		if (state.open.at(-1)?.name === "head" && !METADATA.has(name)) {
-			state.open.pop();
+		if (state.top.name === "head" && !METADATA.has(name)) {
+			popThrough(state, state.top);
 		}
 		if (name === "li") {
-			const index = findOpen(state, ["li"], (open) => SPECIAL.has(open));
-			if (index > 0) popThrough(state, index);
+			close(state, "li", (open) => open === "li");
 		} else if (name === "dd" || name === "dt") {
-			const index = findOpen(state, ["dd", "dt"], (open) => SPECIAL.has(open));
-			if (index > 0) popThrough(state, index);
-		} else if (name === "td" || name === "th") {
-			close(["td", "th"], ["tr", ...tableStops]);
+			close(state, "definition", (open) => open === "dd" || open === "dt");
+		} else if (isCell(name)) {
+			close(state, "cell", isCell);
 		} else if (name === "tr") {
-			close(["td", "th"], ["tr", ...tableStops]);
-			close(["tr"], ["thead", "tbody", "tfoot", ...tableStops]);
+			close(state, "cell", isCell);
+			close(state, "row", (open) => open === "tr");
 		} else if (
 			["thead", "tbody", "tfoot", "caption", "colgroup"].includes(name)
 		) {
-			close(["td", "th"], ["tr", ...tableStops]);
-			close(["tr"], ["thead", "tbody", "tfoot", ...tableStops]);
-			close(["thead", "tbody", "tfoot"], tableStops);
+			close(state, "cell", isCell);
+			close(state, "row", (open) => open === "tr");
+			close(state, "section", isSection);
 		} else if (name === "option" || name === "optgroup") {
-			if (state.open.at(-1)?.name === "option") state.open.pop();
-			if (name === "optgroup" && state.open.at(-1)?.name === "optgroup") {
-				state.open.pop();
+			if (state.top.name === "option") popThrough(state, state.top);
+			if (name === "optgroup" && state.top.name === "optgroup") {
+				popThrough(state, state.top);
 			}
 		} else if (name === "rt" || name === "rp") {
-			const top = state.open.at(-1)?.name;
-			if (top === "rt" || top === "rp") state.open.pop();
+			const top = state.top.name;
+			if (top === "rt" || top === "rp") popThrough(state, state.top);
 		}
 	};
 
-	/** Open ancestors that Kiln knows of, innermost first, up to the nearest `<template>`. */
-	const ancestors = function* (state: State) {
-		for (let i = state.open.length - 1; i > 0; i--) {
-			const name = (state.open[i] as Entry).name;
-			if (name === "template") return;
-			if (name !== UNKNOWN) yield name;
-		}
+	/** The innermost open ancestor `search` ends at, among those Kiln knows of up to the nearest `<template>`. */
+	const ancestor = (state: State, search: Search): string | undefined => {
+		const found = find(state.top, search).name;
+		return found === "template" || found === UNKNOWN ? undefined : found;
 	};
 
 	const start = (tag: StartTag, state: State) => {
@@ -251,19 +356,17 @@ export const checkNesting = (
 
 		// The parser ends an open link or button before another, and ignores a form inside a form.
 		if (name === "a" || name === "button") {
-			const index = findOpen(state, [name], (open) =>
-				name === "a" ? FORMATTING_MARKERS.has(open) : BUTTON_SCOPE.has(open),
-			);
-			if (index > 0) {
+			const open = findOpen(state, name, (open) => open === name);
+			if (open) {
 				report(
 					"html-nested-interactive",
 					`<${name}> can't be inside another <${name}>, so the browser ends the first one here`,
 					span,
 				);
-				popThrough(state, index);
+				popThrough(state, open);
 			}
 		}
-		if (name === "form" && [...ancestors(state)].includes("form")) {
+		if (name === "form" && ancestor(state, "form")) {
 			report(
 				"html-permitted-content",
 				"<form> can't be inside another <form>, so the browser ignores it",
@@ -272,16 +375,16 @@ export const checkNesting = (
 			return;
 		}
 		if (FLOW.has(name)) {
-			const index = findOpen(state, ["p"], (open) => BUTTON_SCOPE.has(open));
-			if (index > 0) {
-				popThrough(state, index);
+			const open = findOpen(state, "paragraph", (open) => open === "p");
+			if (open) {
+				popThrough(state, open);
 				state.endedParagraph = name === "p" ? null : tag;
 			}
 		}
 		if (name === "p") state.endedParagraph = null;
 
-		const parent = state.open.at(-1) as Entry;
-		const holder = container(state);
+		const parent = state.top;
+		const holder = find(state.top, "container");
 		const headingAllowed =
 			HEADINGS.has(name) &&
 			(holder.name === "summary" || holder.name === "legend");
@@ -307,7 +410,7 @@ export const checkNesting = (
 				`<${name}> must be inside ${listOf(REQUIRED_PARENTS[name] ?? [], "or")}`,
 				span,
 			);
-		} else if (FIRST_CHILD[name] === parent.name && parent.children > 0) {
+		} else if (FIRST_CHILD[name] === parent.name && state.hasChildren) {
 			report(
 				"html-permitted-content",
 				`<${name}> must be the first child of <${parent.name}>`,
@@ -315,20 +418,19 @@ export const checkNesting = (
 			);
 		}
 		// A heading inside a heading: the parser ends the outer one.
-		if (HEADINGS.has(name) && HEADINGS.has(parent.name)) state.open.pop();
+		if (HEADINGS.has(name) && HEADINGS.has(parent.name)) {
+			popThrough(state, parent);
+		}
 
-		const above = [...ancestors(state)];
 		const isInteractive = interactive(tag);
-		const holderOfInteractive = above.find(
-			(open) => open === "a" || open === "button",
-		);
+		const holderOfInteractive = ancestor(state, "interactive");
 		if (isInteractive && holderOfInteractive) {
 			report(
 				"html-nested-interactive",
 				`<${name}> can't be inside <${holderOfInteractive}>, since interactive elements can't hold each other`,
 				span,
 			);
-		} else if (name === "label" && above.includes("label")) {
+		} else if (name === "label" && ancestor(state, "label")) {
 			report(
 				"html-nested-interactive",
 				"<label> can't be inside another <label>",
@@ -336,9 +438,7 @@ export const checkNesting = (
 			);
 		}
 		if (name === "header" || name === "footer") {
-			const outer = above.find(
-				(open) => open === "header" || open === "footer",
-			);
+			const outer = ancestor(state, "headerOrFooter");
 			if (outer) {
 				report(
 					"html-permitted-content",
@@ -348,9 +448,7 @@ export const checkNesting = (
 			}
 		}
 		if (name === "main") {
-			const wrong = above.find(
-				(open) => !MAIN_PARENTS.has(open) && !open.includes("-"),
-			);
+			const wrong = ancestor(state, "notMainParent");
 			if (wrong) {
 				report(
 					"html-permitted-content",
@@ -372,15 +470,15 @@ export const checkNesting = (
 			state.heading = level;
 		}
 
-		(state.open.at(-1) as Entry).children++;
+		state.hasChildren = true;
 		const leaf = VOID.has(name) || RAW_TEXT.has(name) || FOREIGN.has(name);
-		if (!leaf) state.open.push({ name, children: 0 });
+		if (!leaf) push(state, name);
 	};
 
 	const end = (name: string, state: State) => {
 		if (name === "p") {
-			const index = findOpen(state, ["p"], (open) => BUTTON_SCOPE.has(open));
-			if (index > 0) popThrough(state, index);
+			const open = findOpen(state, "paragraph", (open) => open === "p");
+			if (open) popThrough(state, open);
 			else if (state.endedParagraph) {
 				report(
 					"html-permitted-content",
@@ -392,14 +490,11 @@ export const checkNesting = (
 			return;
 		}
 		// Any heading's end tag ends the open heading, whatever its level.
-		const names = HEADINGS.has(name) ? HEADINGS : [name];
-		for (let i = state.open.length - 1; i > 0; i--) {
-			const open = (state.open[i] as Entry).name;
-			if ("has" in names ? names.has(open) : names.includes(open)) {
-				popThrough(state, i);
-				return;
-			}
-		}
+		const names = HEADINGS.has(name) ? [...HEADINGS] : [name];
+		if (!names.some((open) => state.counts.get(open))) return;
+		let open = state.top;
+		while (!names.includes(open.name)) open = open.parent as Entry;
+		popThrough(state, open);
 	};
 
 	/** Walks a body that renders somewhere else, such as a macro, so its parent is unknown. */
@@ -431,7 +526,7 @@ export const checkNesting = (
 					break;
 				case "Output": {
 					// Phrasing elements and `<p>` can't hold headings, so an output inside one can't add any.
-					const holder = container(state).name;
+					const holder = find(state.top, "container").name;
 					hole(state, !PHRASING_ONLY.has(holder) && holder !== "p");
 					break;
 				}

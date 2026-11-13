@@ -14,5 +14,7 @@
 		{% endverbatim %}
 	{% endapply %}
 
+	<p>It takes any hash, not only one written out, so <code>&#123;% with post %}</code> makes each of <code>post</code>'s keys a variable.</p>
+
 	<p>The section can still read the variables around it. Variables you <code>set</code> inside it stay inside it.</p>
 {% endblock %}

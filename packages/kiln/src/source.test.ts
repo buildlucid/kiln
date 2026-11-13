@@ -66,4 +66,12 @@ describe("Source.frame", () => {
 			),
 		);
 	});
+
+	test("shows only the part of a very long line around the span", () => {
+		const text = `${"a".repeat(1000)}{{ x }}${"b".repeat(1000)}`;
+		const frame = new Source("a.kiln", text).frame({ start: 1003, end: 1004 });
+		const [line, marker] = frame.split("\n");
+		expect(line).toBe(`> 1 | …${"a".repeat(57)}{{ x }}${"b".repeat(56)}…`);
+		expect(marker).toBe(`    | ${" ".repeat(61)}^`);
+	});
 });

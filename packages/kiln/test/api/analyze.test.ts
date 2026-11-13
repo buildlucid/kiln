@@ -163,4 +163,12 @@ describe("deep templates", () => {
 		);
 		expect(analysis.diagnostics.map((d) => d.code)).toEqual(["too-deep"]);
 	});
+
+	test("so is a long chain on the left of ??", async () => {
+		const analysis = await kiln.analyze(
+			"deep",
+			`{{ a${".b".repeat(20_000)} ?? 1 }}`,
+		);
+		expect(analysis.diagnostics.map((d) => d.code)).toEqual(["too-deep"]);
+	});
 });

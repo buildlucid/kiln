@@ -12,6 +12,10 @@ export type Position = {
 	column: number;
 };
 
+/** Lines longer than this show only `FRAME_WIDTH` characters around the span in a frame. */
+const MAX_FRAME_LINE = 200;
+const FRAME_WIDTH = 120;
+
 /**
  * A template's text and resolved name.
  *
@@ -60,18 +64,27 @@ export class Source {
 		const lastLine = Math.min(starts.length, start.line + context);
 		const gutter = String(lastLine).length;
 		const lines: string[] = [];
+		// Long lines show only the columns around the span, such as in a minified template.
+		const from = Math.max(0, start.column - 1 - FRAME_WIDTH / 2);
 
 		for (let line = firstLine; line <= lastLine; line++) {
-			const text = this.#lineText(line);
+			const full = this.#lineText(line);
+			const long = full.length > MAX_FRAME_LINE;
+			const shownFrom = long ? Math.min(from, full.length - FRAME_WIDTH) : 0;
+			const shownTo = long ? shownFrom + FRAME_WIDTH : full.length;
+			const before = shownFrom > 0 ? "…" : "";
+			const text = `${before}${full.slice(shownFrom, shownTo)}${shownTo < full.length ? "…" : ""}`;
 			const number = String(line).padStart(gutter);
 			const marker = line === start.line ? ">" : " ";
 			lines.push(`${marker} ${number} | ${text}`);
 
 			if (line === start.line) {
-				const lineEnd = this.#lineStart(line) + text.length;
+				const lineEnd = this.#lineStart(line) + shownTo;
 				const width = Math.max(1, Math.min(span.end, lineEnd) - span.start);
 				// Keep tabs so the marker lines up with tab-indented source.
-				const indent = text.slice(0, start.column - 1).replace(/[^\t]/g, " ");
+				const indent = (
+					before + full.slice(shownFrom, start.column - 1)
+				).replace(/[^\t]/g, " ");
 				lines.push(`  ${" ".repeat(gutter)} | ${indent}${"^".repeat(width)}`);
 			}
 		}

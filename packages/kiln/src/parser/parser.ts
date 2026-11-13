@@ -59,6 +59,12 @@ export const parse = (text: string, options: ParseOptions): ParseResult => {
 	return { ast, problems: [...lexed.problems, ...parser.problems] };
 };
 
+/**
+ * Deepest nesting of expressions inside expressions, such as brackets or a call's arguments. Each of those levels takes
+ * far more of the call stack to parse than a tag's, so they have a lower limit.
+ */
+const MAX_EXPRESSION_NESTING = 100;
+
 class ParseFailure {
 	constructor(
 		readonly code: string,
@@ -118,7 +124,13 @@ class Parser {
 	readonly #options: ParseOptions;
 	#index = 0;
 	#lastEnd = 0;
-	#nesting = 0;
+	/**
+	 * How many levels the cursor is inside: tag bodies, expressions and operators that nest their operand, such as
+	 * `not`. The template's own body doesn't count.
+	 */
+	#nesting = -1;
+	/** How many expressions the cursor is inside, such as one in brackets inside another. */
+	#expressions = 0;
 	/** End tag names of every open block tag, innermost last. */
 	readonly #endStack: (readonly string[])[] = [];
 
@@ -547,7 +559,7 @@ class Parser {
 		const alternate: Statement[] = [];
 		for (;;) {
 			const { body, end } = this.#parseBody([endName, ...branches]);
-			alternate.push(...body);
+			for (const node of body) alternate.push(node);
 			if (!end) {
 				this.#unclosed(name, open, endName);
 				return alternate;
@@ -631,6 +643,7 @@ class Parser {
 	/** Reads parameters for `macro` and `props`. Only `props` may declare types, so macros' `type` is always null. */
 	#parseParams(closing: string | null, typed = false): PropParam[] {
 		const params: PropParam[] = [];
+		const names = new Set<string>();
 		// A rest prop, `...name`, ends the list. `#parseProps` reads it.
 		const done = () =>
 			closing === null
@@ -638,7 +651,7 @@ class Parser {
 				: this.#isPunct(closing);
 		while (!done()) {
 			const nameToken = this.#expectDeclarableName("a parameter name");
-			if (params.some((param) => param.name === nameToken.value)) {
+			if (names.has(nameToken.value)) {
 				this.#problem(
 					"duplicate-parameter",
 					`"${nameToken.value}" is declared more than once`,
@@ -655,6 +668,7 @@ class Parser {
 				this.#next();
 				defaultValue = this.#parseExpression();
 			}
+			names.add(nameToken.value);
 			params.push({
 				name: nameToken.value,
 				type,
@@ -683,7 +697,7 @@ class Parser {
 					type = [{ list: type }];
 				}
 				this.#nesting = nesting;
-				members.push(...type);
+				for (const member of type) members.push(member);
 				if (!this.#isPunct("|")) return members;
 				this.#next();
 			}
@@ -726,12 +740,13 @@ class Parser {
 	#parseShape(): ShapeKey[] {
 		this.#expectPunct("{");
 		const keys: ShapeKey[] = [];
+		const names = new Set<string>();
 		while (!this.#isPunct("}")) {
 			const token = this.#next();
 			if (token.type !== "name" && token.type !== "string") {
 				this.#fail(`Expected a key but found ${describeToken(token)}`, token);
 			}
-			if (keys.some((key) => key.name === token.value)) {
+			if (names.has(token.value)) {
 				this.#problem(
 					"duplicate-key",
 					`"${token.value}" is declared more than once`,
@@ -745,6 +760,7 @@ class Parser {
 				if (optional) this.#next();
 				this.#expectPunct(":");
 			}
+			names.add(token.value);
 			keys.push({ name: token.value, optional, type: this.#parsePropType() });
 			if (!this.#isPunct(",")) break;
 			this.#next();
@@ -865,9 +881,10 @@ class Parser {
 
 		const body: Statement[] = [];
 		const fills: { name: string; body: Statement[]; span: Span }[] = [];
+		const filled = new Set<string>();
 		for (;;) {
 			const part = this.#parseBody(["fill", "endcomponent"]);
-			body.push(...part.body);
+			for (const node of part.body) body.push(node);
 			if (!part.end) {
 				this.#unclosed("component", open, "endcomponent");
 				break;
@@ -885,13 +902,14 @@ class Parser {
 			const fill = this.#parseBody(["endfill"]);
 			if (fill.end) this.#finishEndTag();
 			else this.#unclosed("fill", fillStart, "endfill");
-			if (fills.some((existing) => existing.name === name)) {
+			if (filled.has(name)) {
 				this.#problem(
 					"duplicate-fill",
 					`Slot "${name}" is filled more than once`,
 					{ start: fillStart.start, end: fillStart.end },
 				);
 			}
+			filled.add(name);
 			fills.push({
 				name,
 				body: fill.body,
@@ -1182,11 +1200,31 @@ class Parser {
 		}
 	}
 
-	#parseExpression(): Expression {
+	/** Runs `parse` one level deeper. See `#enter`. */
+	#nested<T>(parse: () => T): T {
 		this.#enter();
 		try {
+			return parse();
+		} finally {
+			this.#nesting--;
+		}
+	}
+
+	/** Reads an expression. Each one inside another, such as in brackets or a call's arguments, is a level deeper. */
+	#parseExpression(): Expression {
+		// Not through `#nested`, which would add a call to every level of brackets.
+		this.#enter();
+		try {
+			if (++this.#expressions > MAX_EXPRESSION_NESTING) {
+				this.#fail(
+					`Expressions are nested inside each other more than ${MAX_EXPRESSION_NESTING} levels deep`,
+					this.#peek(),
+					"too-deep",
+				);
+			}
 			return this.#parseConditional();
 		} finally {
+			this.#expressions--;
 			this.#nesting--;
 		}
 	}
@@ -1236,12 +1274,7 @@ class Parser {
 		if (!this.#isPunct("??")) return left;
 		this.#next();
 		// `??` groups to the right, so each one nests the rest of the chain inside it.
-		this.#enter();
-		try {
-			return this.#binary("??", left, this.#parseCoalesce());
-		} finally {
-			this.#nesting--;
-		}
+		return this.#nested(() => this.#binary("??", left, this.#parseCoalesce()));
 	}
 
 	#parseOr(): Expression {
@@ -1263,16 +1296,9 @@ class Parser {
 	}
 
 	#parseNot(): Expression {
-		this.#enter();
-		try {
-			return this.#parseNotInner();
-		} finally {
-			this.#nesting--;
-		}
-	}
-
-	#parseNotInner(): Expression {
-		if (this.#isName("not")) {
+		if (!this.#isName("not")) return this.#parseComparison();
+		// Each `not` nests its operand inside it, so it counts as a level.
+		return this.#nested(() => {
 			const token = this.#next();
 			const operand = this.#parseNot();
 			return {
@@ -1281,8 +1307,7 @@ class Parser {
 				operand,
 				span: { start: token.start, end: operand.span.end },
 			};
-		}
-		return this.#parseComparison();
+		});
 	}
 
 	/** Reads a comparison operator at the cursor without consuming it, and how many tokens it spans. */
@@ -1420,16 +1445,9 @@ class Parser {
 	}
 
 	#parseUnary(): Expression {
-		this.#enter();
-		try {
-			return this.#parseUnaryInner();
-		} finally {
-			this.#nesting--;
-		}
-	}
-
-	#parseUnaryInner(): Expression {
-		if (this.#isPunct("-") || this.#isPunct("+")) {
+		if (!this.#isPunct("-") && !this.#isPunct("+")) return this.#parsePower();
+		// A sign nests its operand, as `**` nests its right side, so each counts as a level.
+		return this.#nested(() => {
 			const token = this.#next();
 			const operand = this.#parseUnary();
 			return {
@@ -1438,17 +1456,16 @@ class Parser {
 				operand,
 				span: { start: token.start, end: operand.span.end },
 			};
-		}
-		return this.#parsePower();
+		});
 	}
 
 	#parsePower(): Expression {
 		const base = this.#parsePostfix();
-		if (this.#isPunct("**")) {
+		if (!this.#isPunct("**")) return base;
+		return this.#nested(() => {
 			this.#next();
 			return this.#binary("**", base, this.#parseUnary());
-		}
-		return base;
+		});
 	}
 
 	#parsePostfix(): Expression {

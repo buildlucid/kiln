@@ -193,6 +193,15 @@ export const scanParts = (
 	text: string,
 ): { parts: Part[]; problems: LexProblem[] } => new Lexer(text).scan();
 
+/**
+ * Splits source into parts after whitespace control, so each text part's `from` and `to` are what it renders. Also
+ * returns the tags and comments removed with their lines, as `lex` does. The formatter uses it.
+ */
+export const scanControlled = (
+	text: string,
+): { parts: Part[]; standalone: Map<number, number> } =>
+	new Lexer(text).controlled();
+
 /** Where a template's content starts: after a byte order mark, which is never content. */
 export const contentStart = (text: string): number =>
 	text.charCodeAt(0) === 0xfeff ? 1 : 0;
@@ -214,10 +223,14 @@ class Lexer {
 		return { parts: this.#scanParts(), problems: this.#problems };
 	}
 
-	run(): LexResult {
+	controlled(): { parts: Part[]; standalone: Map<number, number> } {
 		const parts = this.#scanParts();
 		applyTrimMarkers(this.#text, parts);
-		const standalone = applyStandaloneLines(this.#text, parts);
+		return { parts, standalone: applyStandaloneLines(this.#text, parts) };
+	}
+
+	run(): LexResult {
+		const { parts, standalone } = this.controlled();
 		const lines = textLines(this.#text, parts, standalone);
 
 		const tokens: Token[] = [];
@@ -894,14 +907,16 @@ const textLines = (
 		if (removed.has(indentEnd)) return;
 		lines.push({ start, indentEnd });
 	};
+	// The next line feed at or after the cursor. Found natively and shared across parts, so a long line is searched once.
+	let newline = -2;
 	for (const part of parts) {
 		if (part.kind !== "text") continue;
-		for (
-			let newline = newlineIn(text, part.start, part.end);
-			newline !== -1;
-			newline = newlineIn(text, newline + 1, part.end)
-		) {
+		let at = part.start;
+		for (;;) {
+			if (newline !== -1 && newline < at) newline = text.indexOf("\n", at);
+			if (newline === -1 || newline >= part.end) break;
 			const start = newline + 1;
+			at = start;
 			// A `-` marker trimmed the line break or the whole line.
 			if (start < part.from || start > part.to) continue;
 			add(start);

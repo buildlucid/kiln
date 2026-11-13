@@ -78,39 +78,83 @@ const firstAtLeast = <T>(
 };
 
 /**
- * Finds `<pre>` and `<textarea>` tags, and the HTML comments, scripts and styles to skip, whose `<pre` is not a tag.
- * Each region runs to its end, or to the end of the source when it is not closed.
+ * The start of an HTML comment, script or style to skip, whose `<pre` is not a tag, or a `<pre>` or `<textarea>` tag.
+ * Takes the character after a name, which must be in the same text token.
  */
-const MARKUP =
-	/<!--[\s\S]*?(?:-->|$)|<(script|style)(?=[\s/>])[\s\S]*?(?:<\/\1\s*>|$)|<(\/?)(pre|textarea)(?=[\s/>])/gi;
+const MARKUP = /<(?:(!--)|(script|style)[\s/>]|(\/?)(pre|textarea)[\s/>])/gi;
+const COMMENT_END = /-->/g;
+const SCRIPT_END = /<\/script\s*>/gi;
+const STYLE_END = /<\/style\s*>/gi;
 
 const MAY_PREFORMAT = /<(?:pre|textarea)/i;
 
-/** Where `<pre>` and `<textarea>` elements start and end in the template's text, whose whitespace is content. */
+/**
+ * Finds a global `pattern`'s first match at or after an offset. Keeps the last match while it is still ahead, so
+ * offsets that only grow scan the text once, however many tokens ask.
+ */
+const searcher = (text: string, pattern: RegExp) => {
+	let found: RegExpExecArray | null | undefined;
+	return (from: number): RegExpExecArray | null => {
+		if (found === undefined || (found !== null && found.index < from)) {
+			pattern.lastIndex = from;
+			found = pattern.exec(text);
+		}
+		return found;
+	};
+};
+
+/**
+ * Where `<pre>` and `<textarea>` elements start and end in the template's text, whose whitespace is content.
+ *
+ * Reads only the text tokens. A tag or comment cannot be split by a Kiln tag or output, so `<pre{{ x }}>` is not a
+ * `<pre>`, but the inside of an HTML comment, script or style can. Each runs to its end, or to the end of the source.
+ */
 const preformatted = (
 	text: string,
 	textTokens: LexResult["tokens"],
 ): [number, number][] => {
 	// Most templates have neither, which one scan finds.
 	if (!MAY_PREFORMAT.test(text)) return [];
-	// The template's text with everything else, such as tags and outputs, blanked out. Offsets stay the same, and the
-	// filler is not a space, so `<pre{{ x }}>` is still not a `<pre>` tag.
-	let visible = "";
-	for (const token of textTokens) {
-		visible += "\0".repeat(token.start - visible.length);
-		visible += text.slice(token.start, token.end);
-	}
+	const markup = searcher(text, MARKUP);
+	const ends = {
+		comment: searcher(text, COMMENT_END),
+		script: searcher(text, SCRIPT_END),
+		style: searcher(text, STYLE_END),
+	};
 	const ranges: [number, number][] = [];
 	let open: { name: string; start: number } | null = null;
-	MARKUP.lastIndex = 0;
-	for (let match = MARKUP.exec(visible); match; match = MARKUP.exec(visible)) {
-		const tag = match[3];
-		if (tag === undefined) continue;
-		const name = tag.toLowerCase();
-		if (open === null && match[2] === "") open = { name, start: match.index };
-		else if (open?.name === name && match[2] === "/") {
-			ranges.push([open.start, match.index]);
-			open = null;
+	// The end of the comment, script or style the scan is inside, or null.
+	let skip: keyof typeof ends | null = null;
+	for (const { start, end } of textTokens) {
+		let at = start;
+		while (at < end) {
+			if (skip) {
+				const close = ends[skip](at);
+				if (close === null || close.index + close[0].length > end) break;
+				at = close.index + close[0].length;
+				skip = null;
+			}
+			const match = markup(at);
+			const after = match ? match.index + match[0].length : 0;
+			// None in this token. One running past its end leaves no room for another.
+			if (match === null || after > end) break;
+			const [, comment, raw, slash, tag] = match;
+			if (comment) {
+				skip = "comment";
+				at = after;
+				continue;
+			}
+			// Back to the character after the name, which the end search may need.
+			at = after - 1;
+			if (raw) skip = raw.toLowerCase() === "script" ? "script" : "style";
+			else if (tag) {
+				const name = tag.toLowerCase();
+				if (open === null && slash === "") open = { name, start: match.index };
+				else if (open?.name === name && slash === "/") {
+					ranges.push([open.start, match.index]);
+					open = null;
+				}
+			}
 		}
 	}
 	if (open) ranges.push([open.start, text.length]);

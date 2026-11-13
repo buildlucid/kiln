@@ -280,6 +280,20 @@ describe("deep nesting", () => {
 		);
 	});
 
+	test("expressions nest up to 100 levels deep, and tags up to 200", async () => {
+		const brackets = (n: number) => `{{ ${"(".repeat(n)}1${")".repeat(n)} }}`;
+		expect(await render(brackets(99))).toBe("1");
+		expect((await renderError(brackets(100))).message).toContain(
+			"Expressions are nested inside each other more than 100 levels deep",
+		);
+		const ifs = (n: number) =>
+			`${"{% if true %}".repeat(n)}x${"{% endif %}".repeat(n)}`;
+		expect(await render(ifs(200))).toBe("x");
+		expect((await renderError(ifs(201))).message).toContain(
+			"Template is nested more than 200 levels deep",
+		);
+	});
+
 	test("deeply nested string interpolation is reported", async () => {
 		let text = "1";
 		for (let i = 0; i < 10_000; i++) text = `"#{${text}}"`;
