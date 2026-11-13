@@ -16,6 +16,7 @@ import {
 import {
 	entriesOf,
 	integerArgument,
+	keyName,
 	listOf,
 	mapContents,
 	toDate,
@@ -138,7 +139,8 @@ export const builtinFunctions: Record<string, BuiltinEntry> = {
 			const { values, keys } = entriesOf(run, target, "attrs");
 			let html = "";
 			keys.forEach((key, index) => {
-				const name = String(key);
+				const name = keyName(key);
+				if (name === null) return;
 				if (!ATTRIBUTE_NAME.test(name)) {
 					issue("invalid-argument", `"${name}" is not a valid attribute name`);
 				}

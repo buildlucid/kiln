@@ -9,7 +9,9 @@ import {
 	BLOCKED_NAMES,
 	hashKeys,
 	isPlainObject,
+	MAX_DATA_DEPTH,
 	MISSING,
+	type TemplateFunction,
 	templateFunctions,
 	toStringArgument,
 	typeName,
@@ -17,9 +19,6 @@ import {
 
 /** Iterables from the host are read up to this many items, so an endless generator cannot hang a filter. */
 const MAX_ITERABLE_ITEMS = 1_000_000;
-
-/** Lists and hashes nested deeper than this are refused by `json`, `dump` and `urlEncode`, so they can't overflow the stack. */
-export const MAX_DATA_DEPTH = 1000;
 
 /** Refuses data nested deeper than `MAX_DATA_DEPTH`. */
 export const checkDepth = (depth: number, what: string): void => {
@@ -47,6 +46,20 @@ export const mapContents = (
 	}
 	return { keys, values };
 };
+
+/**
+ * A hash key as the name a filter builds a hash, query string or attribute with. A `Map`'s number, boolean and other
+ * primitive keys convert as `String` does. An object or symbol key gives null, and is skipped, as loops with keys
+ * skip it, since converting an object would call its methods.
+ */
+export const keyName = (key: unknown): string | null =>
+	typeof key === "string"
+		? key
+		: (typeof key === "object" && key !== null) ||
+			  typeof key === "function" ||
+			  typeof key === "symbol"
+			? null
+			: String(key);
 
 /**
  * Values and keys of anything a filter can treat as a list. Hashes keep their keys.
@@ -123,7 +136,7 @@ export const integerArgument = (value: unknown, what: string): number => {
 export const functionArgument = (
 	value: unknown,
 	what: string,
-): ((...args: unknown[]) => unknown) => {
+): TemplateFunction => {
 	const fn =
 		typeof value === "function" ? templateFunctions.get(value) : undefined;
 	if (fn) return fn;
@@ -386,7 +399,8 @@ export const toPlainData = (
 					: { keys: readableNames(object), values: null };
 			charge(keys.length);
 			for (let i = 0; i < keys.length; i++) {
-				const name = String(keys[i]);
+				const name = keyName(keys[i]);
+				if (name === null) continue;
 				const item = convert(
 					values ? values[i] : getAttr(object, name),
 					depth + 1,
@@ -448,14 +462,23 @@ const tagEnd = (
 	return -1;
 };
 
+/** The start tag of a `<script>` or `<style>`, whose content browsers never read as HTML. */
+const RAW_TEXT_START = /<(script|style)[\s/>]/iy;
+const SCRIPT_END = /<\/script[\s/>]/gi;
+const STYLE_END = /<\/style[\s/>]/gi;
+
 /**
  * Splits HTML into tags and comments, given to `onTag`, and the text between them, given to `onText`, in one linear
  * pass. A `<` that doesn't start a tag that closes is text.
+ *
+ * With `rawText`, a `<script>` or `<style>` start tag and its content, up to the end tag or the end of the HTML, go
+ * to `onTag` as one piece, since browsers don't decode entities or find tags in them.
  */
 export const scanHtml = (
 	html: string,
 	onText: (text: string) => void,
 	onTag: (tag: string) => void,
+	rawText = false,
 ): void => {
 	const lastDouble = html.lastIndexOf('"');
 	const lastSingle = html.lastIndexOf("'");
@@ -465,6 +488,16 @@ export const scanHtml = (
 	let tagsCanClose = true;
 	const tag = (open: number, end: number) => {
 		if (textStart < open) onText(html.slice(textStart, open));
+		// Only a tag starting `<s` can be one, which skips the regular expression for the rest.
+		if (rawText && (html.charCodeAt(open + 1) | 32) === 115) {
+			RAW_TEXT_START.lastIndex = open;
+			const name = RAW_TEXT_START.exec(html)?.[1];
+			if (name !== undefined) {
+				const closer = name.toLowerCase() === "script" ? SCRIPT_END : STYLE_END;
+				closer.lastIndex = end;
+				end = closer.exec(html)?.index ?? html.length;
+			}
+		}
 		onTag(html.slice(open, end));
 		index = textStart = end;
 	};
@@ -603,7 +636,7 @@ const decodeSequences = (text: string, strategy: EscapeStrategy): string => {
 
 /**
  * Splits markup into its decoded text and the pieces string filters keep as they are. HTML markup keeps its tags,
- * comments and the entities the escapers don't write. Other markup is all text.
+ * comments, `<script>` and `<style>` elements, and the entities the escapers don't write. Other markup is all text.
  */
 export const toPieces = (markup: Markup): Pieces => {
 	if (!isHtmlStrategy(markup.strategy)) {
@@ -614,6 +647,7 @@ export const toPieces = (markup: Markup): Pieces => {
 		markup.value,
 		(text) => decodeEntities(text, pieces),
 		(tag) => pieces.push(new Kept(tag)),
+		true,
 	);
 	return pieces;
 };

@@ -64,6 +64,8 @@
 
 	<p>These filters use the render's locale and time zone unless you pass them. These default to <code>"en"</code> and <code>"UTC"</code>, so output is the same on every server. Set them for the environment or for one render. See <a href="/docs/api/create-kiln/#options">Creating an environment</a>.</p>
 
+	<p>Kiln keeps the formatter for each locale and set of options it has used. Making a new one is slow, so it counts as 100 steps towards the <a href="/docs/api/safety/#limits"><code>maxSteps</code> limit</a>. A page that uses a few locales and options pays this a few times at most.</p>
+
 	<h2>Missing values</h2>
 
 	<p><code>formatNumber</code>, <code>plural</code> and <code>formatDate</code> print nothing for null. An empty field never turns into 0 or today's date.</p>

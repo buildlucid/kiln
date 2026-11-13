@@ -47,4 +47,12 @@ describe("markup", () => {
 			),
 		).toBe("x|<b> x </b>");
 	});
+
+	test("keeps the content of a script element as it is", async () => {
+		expect(
+			await render(
+				'{% apply trim %} <script type="application/ld+json">{"name": "A & B"}</script> {% endapply %}',
+			),
+		).toBe('<script type="application/ld+json">{"name": "A & B"}</script>');
+	});
 });

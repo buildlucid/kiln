@@ -14,6 +14,14 @@ describe("filter", () => {
 		).toBe("b");
 	});
 
+	test("keeps the order of a sorted hash", async () => {
+		expect(
+			await render(
+				'{% for k, v in { "2": "a", "1": "b" }|sort|filter(v => true) %}{{ k }}={{ v }} {% endfor %}',
+			),
+		).toBe("2=a 1=b ");
+	});
+
 	test("uses Kiln truthiness", async () => {
 		expect(
 			await render('{{ [0, "", "0", [], [1]]|filter(v => v)|length }}'),

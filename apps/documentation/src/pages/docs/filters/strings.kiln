@@ -7,7 +7,7 @@
 
 	<h2>Safe markup</h2>
 
-	<p>Given safe markup, such as the content of <a href="/docs/tags/apply/"><code>apply</code></a> or a value marked with <code>raw</code>, these filters return safe markup too: <code>upper</code>, <code>lower</code>, <code>capitalize</code>, <code>title</code>, <code>trim</code>, <code>replace</code>, <code>truncate</code>, <code>stripTags</code> and <code>nl2br</code>. They change only the text. Tags and entities stay as they are, and any text they add, such as a replacement, is escaped. Other filters return plain values, which are escaped when printed.</p>
+	<p>Given safe markup, such as the content of <a href="/docs/tags/apply/"><code>apply</code></a> or a value marked with <code>raw</code>, these filters return safe markup too: <code>upper</code>, <code>lower</code>, <code>capitalize</code>, <code>title</code>, <code>trim</code>, <code>replace</code>, <code>truncate</code>, <code>stripTags</code> and <code>nl2br</code>. They change only the text. Tags, entities and the content of <code>&lt;script&gt;</code> and <code>&lt;style&gt;</code> elements stay as they are, and any text they add, such as a replacement, is escaped. Other filters return plain values, which are escaped when printed.</p>
 
 	{{ '{{ html|raw|upper }}'|example(context: { html: '<a href="/about">about &amp; contact</a>' }) }}
 
@@ -25,7 +25,7 @@
 
 	<h2><code>title</code></h2>
 
-	<p>Starts each word with an upper-case letter and makes the rest lower case. Accent marks and apostrophes belong to the word they are in, so "o'neil" becomes "O'neil".</p>
+	<p>Starts each word with an upper-case letter and makes the rest lower case. Accent marks and apostrophes belong to the word they are in, so "o'neil" becomes "O'neil", and a word in quotes, such as "'quick'", still starts with a capital. In safe markup, inline tags such as <code>&lt;b&gt;</code> don't end a word, and nor do unknown and custom elements, which browsers show inline. Block tags such as <code>&lt;p&gt;</code>, the parts of tables, lists and selects, such as <code>&lt;td&gt;</code>, <code>&lt;li&gt;</code> and <code>&lt;option&gt;</code>, and <code>&lt;br&gt;</code> do.</p>
 
 	{{ '{{ "the QUICK brown fox"|title }}'|example }}
 
@@ -58,7 +58,7 @@
 
 	<h2><code>stripTags</code></h2>
 
-	<p>Removes HTML tags and comments. It doesn't decode entities such as <code>&amp;amp;amp;</code>, and removing a tag never leaves a new one behind. Its result is still escaped, so don't mark it with <code>raw</code> to make it safe.</p>
+	<p>Removes HTML tags and comments. It doesn't decode entities such as <code>&amp;amp;amp;</code>, and removing a tag never leaves a new one behind. Its result is still escaped, so don't mark it with <code>raw</code> to make it safe. Given safe markup, it returns safe markup, with any <code>&lt;</code> left from a tag or comment that never closes escaped.</p>
 
 	{{ '{{ "<p>Hello <b>world</b></p>"|stripTags }}'|example }}
 

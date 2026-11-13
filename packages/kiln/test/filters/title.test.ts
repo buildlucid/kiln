@@ -11,6 +11,12 @@ describe("title", () => {
 			"Jean-Luc O'neil",
 		);
 	});
+
+	test("a word in quotes starts with an upper-case letter", async () => {
+		expect(await render(`{{ "the 'quick' fox"|title|raw }}`)).toBe(
+			"The 'Quick' Fox",
+		);
+	});
 });
 
 describe("edge cases", () => {
@@ -26,5 +32,29 @@ describe("edge cases", () => {
 		expect(await render('{{ "<b>hello</b> wor<i>ld</i>"|raw|title }}')).toBe(
 			"<b>Hello</b> Wor<i>ld</i>",
 		);
+	});
+
+	test("block tags and <br> in safe markup end a word", async () => {
+		expect(await render('{{ "<p>one</p><p>two</p>x<br>y"|raw|title }}')).toBe(
+			"<p>One</p><p>Two</p>X<br>Y",
+		);
+	});
+
+	test("table cells, list items and options in safe markup end a word", async () => {
+		expect(
+			await render(
+				'{{ "<table><tr><th>a</th><td>one</td><td>two</td></tr></table><ul><li>x</li><li>y</li></ul><select><option>u</option><option>v</option></select>"|raw|title }}',
+			),
+		).toBe(
+			"<table><tr><th>A</th><td>One</td><td>Two</td></tr></table><ul><li>X</li><li>Y</li></ul><select><option>U</option><option>V</option></select>",
+		);
+	});
+
+	test("inline, unknown and custom elements in safe markup don't end a word", async () => {
+		expect(
+			await render(
+				`{{ "<b>w</b>ord don'<b>t</b> <my-tag>h</my-tag>i <font>s</font>o"|raw|title }}`,
+			),
+		).toBe(`<b>W</b>ord Don&#39;<b>t</b> <my-tag>H</my-tag>i <font>S</font>o`);
 	});
 });

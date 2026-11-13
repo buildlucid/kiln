@@ -1,4 +1,5 @@
 import { issue } from "../errors.js";
+import { BLOCK } from "../html/data.js";
 import { escapeHtml, escapeUrl } from "../runtime/escape.js";
 import { Markup } from "../runtime/markup.js";
 import {
@@ -6,7 +7,9 @@ import {
 	checkLength,
 	consume,
 	hold,
+	holdData,
 	isPromise,
+	passData,
 	silence,
 	unhold,
 } from "../runtime/render.js";
@@ -38,6 +41,7 @@ import {
 	integerArgument,
 	isHtmlStrategy,
 	Kept,
+	keyName,
 	listOf,
 	mapContents,
 	markupText,
@@ -164,25 +168,38 @@ const capitalizePieces = (pieces: Pieces): Pieces => {
 
 /** Letters, marks, digits and apostrophes, so neither a combining accent nor the apostrophe in "o'neil" starts a word. */
 const WORD = /[\p{L}\p{M}\p{N}'’]+/gu;
-const STARTS_WITH_LETTER = /^\p{L}/u;
+/** A word that starts with a letter, after any opening quotes, as in "'quick'". */
+const STARTS_WITH_LETTER = /^['’]*\p{L}/u;
 const ENDS_IN_WORD = /[\p{L}\p{M}\p{N}'’]$/u;
 
 /** Starts each word with an upper-case letter and lower-cases the rest. The first word only when `boundary` is true. */
 const titleText = (text: string, boundary: boolean): string =>
-	text
-		.toLowerCase()
-		.replace(WORD, (word, offset: number) =>
-			(offset > 0 || boundary) && STARTS_WITH_LETTER.test(word)
-				? upperFirst(word)
-				: word,
-		);
+	text.toLowerCase().replace(WORD, (word, offset: number) => {
+		if ((offset === 0 && !boundary) || !STARTS_WITH_LETTER.test(word)) {
+			return word;
+		}
+		let start = 0;
+		while (word[start] === "'" || word[start] === "’") start++;
+		return start === 0
+			? upperFirst(word)
+			: word.slice(0, start) + upperFirst(word.slice(start));
+	});
 
-/** `titleText` over pieces. Tags don't end a word, but kept entities do. */
+/**
+ * `titleText` over pieces. Inline tags, including unknown and custom elements, don't end a word, but block tags such
+ * as `<p>` and `<td>`, `<br>` and kept entities do.
+ */
 const titlePieces = (pieces: Pieces): Pieces => {
 	let boundary = true;
 	return pieces.map((piece) => {
 		if (typeof piece !== "string") {
-			if (!piece.html.startsWith("<")) boundary = true;
+			const name = TAG_NAME.exec(piece.html)?.[2]?.toLowerCase();
+			if (
+				!piece.html.startsWith("<") ||
+				(name !== undefined && (BLOCK.has(name) || name === "br"))
+			) {
+				boundary = true;
+			}
 			return piece;
 		}
 		const text = titleText(piece, boundary);
@@ -279,6 +296,21 @@ const replacePairs = (
 	refuseLength(run, length + text.length - start, "replace");
 	if (start < text.length) pieces.push(text.slice(start));
 	return pieces;
+};
+
+/** `replace`'s hash of searches and replacements as pairs. Keys `keyName` can't name are left out. */
+const replacementPairs = (
+	run: Run,
+	search: unknown,
+	insert: (value: unknown) => Insert,
+): [string, Insert][] => {
+	const { values, keys } = entriesOf(run, search, "replace");
+	const pairs: [string, Insert][] = [];
+	keys.forEach((key, index) => {
+		const name = keyName(key);
+		if (name !== null) pairs.push([name, insert(values[index])]);
+	});
+	return pairs;
 };
 
 /** Elements that have no closing tag. */
@@ -391,9 +423,9 @@ const queryString = (run: Run, hash: object): string => {
 		seen.add(value);
 		for (let i = 0; i < values.length; i++) {
 			const item = values[i];
-			if (item === null || item === undefined) continue;
-			const key =
-				prefix === null ? String(keys[i]) : `${prefix}[${String(keys[i])}]`;
+			const name = keyName(keys[i]);
+			if (item === null || item === undefined || name === null) continue;
+			const key = prefix === null ? name : `${prefix}[${name}]`;
 			if (
 				Array.isArray(item) ||
 				isPlainObject(item) ||
@@ -427,6 +459,12 @@ const formatterCache = new Map<string, Formatter>();
 
 /** Longer cache keys aren't cached, so templates can't fill the cache with large strings. */
 const MAX_FORMATTER_KEY = 512;
+
+/**
+ * Steps charged for building a formatter that isn't cached. Building one takes about as long as 100 steps of other
+ * work, so a template can't make many by varying the locale or options.
+ */
+const FORMATTER_STEPS = 100;
 
 const NUMBER_OPTIONS = new Set([
 	"localeMatcher",
@@ -577,6 +615,7 @@ const cachedFormatter = <T extends Formatter>(
 		? (formatterCache.get(key) as T | undefined)
 		: undefined;
 	if (!formatter) {
+		consume(run, FORMATTER_STEPS);
 		const settings = { ...base };
 		for (const name of hashKeys(given)) {
 			if (name !== "locale") setOwn(settings, name, unwrap(given[name]));
@@ -597,7 +636,10 @@ const cachedFormatter = <T extends Formatter>(
 	return formatter;
 };
 
-/** Calls a template callback for each item, then gathers the results, waiting only if one was a promise. */
+/**
+ * Calls a template callback for each item, then gathers the results, waiting only if the callback can wait and one was
+ * a promise. A promise from a callback that can't wait is from your data.
+ */
 const mapEntries = (
 	run: Run,
 	value: unknown,
@@ -610,19 +652,19 @@ const mapEntries = (
 		isHash: boolean,
 	) => unknown,
 ): unknown => {
-	const fn = functionArgument(callback, what);
+	const { call, waits } = functionArgument(callback, what);
 	const { values, keys, isHash } = entriesOf(run, value, what);
 	const results: unknown[] = [];
 	try {
 		for (let i = 0; i < values.length; i++) {
-			results.push(fn(values[i], keys[i]));
+			results.push(call(values[i], keys[i]));
 		}
 	} catch (error) {
 		// Earlier callbacks may have started async work. Stop their rejections being reported as unhandled.
 		for (const result of results) silence(result);
 		throw error;
 	}
-	if (results.some(isPromise)) {
+	if (waits && results.some(isPromise)) {
 		return all(results).then((resolved) =>
 			hold(gather(resolved, values, keys, isHash)),
 		);
@@ -630,15 +672,22 @@ const mapEntries = (
 	return gather(results, values, keys, isHash);
 };
 
+/**
+ * The result of `map` or `filter`: a list, or a hash of the keys given. A `Map`, such as `sort` returns, gives an
+ * ordered hash, so keys that look like numbers keep their place.
+ */
 const buildCollection = (
+	source: unknown,
 	isHash: boolean,
 	keys: unknown[],
 	items: unknown[],
-): unknown[] | Record<string, unknown> => {
+): unknown[] | Record<string, unknown> | Map<string, unknown> => {
 	if (!isHash) return items;
+	if (source instanceof Map) return orderedHash(keys, items);
 	const result: Record<string, unknown> = {};
 	items.forEach((item, index) => {
-		setOwn(result, String(keys[index]), item);
+		const name = keyName(keys[index]);
+		if (name !== null) setOwn(result, name, item);
 	});
 	return result;
 };
@@ -684,18 +733,22 @@ const sortBy = <T>(
 	if (by === undefined || by === null) {
 		return items.sort((a, b) => compare(read(a), read(b)));
 	}
-	const fn = functionArgument(by, "sort");
-	if (fn.length >= 2) {
+	const { call, waits } = functionArgument(by, "sort");
+	// A promise from a callback that can't wait is from your data.
+	const result = waits
+		? (value: unknown) => syncResult(value, "sort")
+		: (value: unknown) => value;
+	if (call.length >= 2) {
 		return items.sort((a, b) => {
-			const result = syncResult(fn(read(a), read(b)), "sort");
-			return typeof result === "number"
-				? result
+			const order = result(call(read(a), read(b)));
+			return typeof order === "number"
+				? order
 				: issue("type-error", '"sort" comparator must return a number');
 		});
 	}
 	const keyed = items.map((item) => ({
 		item,
-		key: syncResult(fn(read(item)), "sort"),
+		key: result(call(read(item))),
 	}));
 	keyed.sort((a, b) => compare(a.key, b.key));
 	return keyed.map((entry) => entry.item);
@@ -726,12 +779,21 @@ const sortStrings = (items: string[]): string[] => {
 	return items;
 };
 
-/** A hash of keys and values in the order given. A `Map`, so keys that look like numbers keep their place too. */
+/**
+ * A hash of keys and values in the order given. A `Map`, so keys that look like numbers keep their place too. Keys
+ * `keyName` can't name are left out.
+ */
 const orderedHash = (
 	keys: unknown[],
 	values: unknown[],
-): Map<string, unknown> =>
-	new Map(keys.map((key, index) => [String(key), values[index]]));
+): Map<string, unknown> => {
+	const hash = new Map<string, unknown>();
+	keys.forEach((key, index) => {
+		const name = keyName(key);
+		if (name !== null) hash.set(name, values[index]);
+	});
+	return hash;
+};
 
 // Case changes for markup's text.
 const toUpper = (text: string): string => text.toUpperCase();
@@ -811,23 +873,18 @@ export const builtinFilters: Record<string, BuiltinEntry> = {
 			const isPairs = isPlainObject(search) || search instanceof Map;
 			if (value instanceof Markup) {
 				const { strategy } = value;
-				const pairs: [string, Insert][] = [];
-				if (isPairs) {
-					const { values, keys } = entriesOf(run, search, "replace");
-					keys.forEach((key, index) => {
-						pairs.push([
-							String(key),
-							insertedPiece(values[index], strategy, '"replace"'),
-						]);
-					});
-				} else {
-					pairs.push([
-						search instanceof Markup
-							? markupText(search)
-							: toStringArgument(search, '"replace"'),
-						insertedPiece(replacement, strategy, '"replace"'),
-					]);
-				}
+				const pairs: [string, Insert][] = isPairs
+					? replacementPairs(run, search, (item) =>
+							insertedPiece(item, strategy, '"replace"'),
+						)
+					: [
+							[
+								search instanceof Markup
+									? markupText(search)
+									: toStringArgument(search, '"replace"'),
+								insertedPiece(replacement, strategy, '"replace"'),
+							],
+						];
 				return changeMarkup(run, value, (pieces) =>
 					pieces.flatMap((piece) =>
 						typeof piece === "string"
@@ -838,13 +895,8 @@ export const builtinFilters: Record<string, BuiltinEntry> = {
 			}
 			const text = toStringArgument(value, '"replace"');
 			if (isPairs) {
-				const { values, keys } = entriesOf(run, search, "replace");
 				return joinText(
-					replacePairs(
-						run,
-						text,
-						keys.map((key, index) => [String(key), toStr(values[index])]),
-					),
+					replacePairs(run, text, replacementPairs(run, search, toStr)),
 				);
 			}
 			const needle = toStringArgument(search, '"replace"');
@@ -902,9 +954,13 @@ export const builtinFilters: Record<string, BuiltinEntry> = {
 		if (!(value instanceof Markup)) {
 			return stripTags(toStringArgument(value, '"stripTags"'));
 		}
-		// HTML markup's text stays escaped. Other markup's text is decoded, stripped and escaped again.
+		// HTML markup's text stays escaped, except a `<` left over from a tag or comment that never closed, which the next
+		// `>` or `-->` on the page would otherwise complete. Other markup's text is decoded, stripped and escaped again.
 		return isHtmlStrategy(value.strategy)
-			? new Markup(stripTags(value.value), value.strategy)
+			? new Markup(
+					stripTags(value.value).replaceAll("<", "&lt;"),
+					value.strategy,
+				)
 			: fromPieces(run, [stripTags(markupText(value))], value.strategy);
 	}),
 	nl2br: define((run, value) => {
@@ -942,10 +998,10 @@ export const builtinFilters: Record<string, BuiltinEntry> = {
 			) {
 				return issue("type-error", '"json" indent must be a number or string');
 			}
-			// `JSON.stringify` indents by at most 10 characters.
+			// `JSON.stringify` indents by at most 10 characters, and not at all for NaN.
 			const width =
 				typeof indent === "number"
-					? Math.max(0, Math.min(10, Math.floor(indent)))
+					? Math.max(0, Math.min(10, Math.floor(indent))) || 0
 					: typeof indent === "string"
 						? Math.min(10, indent.length)
 						: 0;
@@ -1111,15 +1167,21 @@ export const builtinFilters: Record<string, BuiltinEntry> = {
 			}
 			return result;
 		}
-		if (all.every((item) => isPlainObject(item) || item instanceof Map)) {
+		if (all.every(isHashLike)) {
+			// Merging a `Map`, such as `sort` returns, gives an ordered hash, so keys that look like numbers keep their place.
+			const ordered = all.some((item) => item instanceof Map);
 			const result: Record<string, unknown> = {};
+			const map = new Map<string, unknown>();
 			for (const item of all) {
 				const { values, keys } = entriesOf(run, item, "merge");
 				keys.forEach((key, index) => {
-					setOwn(result, String(key), values[index]);
+					const name = keyName(key);
+					if (name === null) return;
+					if (ordered) map.set(name, values[index]);
+					else setOwn(result, name, values[index]);
 				});
 			}
-			return result;
+			return ordered ? map : result;
 		}
 		return issue(
 			"type-error",
@@ -1169,7 +1231,7 @@ export const builtinFilters: Record<string, BuiltinEntry> = {
 				callback,
 				"map",
 				(results, _values, keys, isHash) =>
-					buildCollection(isHash, keys, results),
+					buildCollection(value, isHash, keys, results),
 			),
 		["callback"],
 	),
@@ -1189,51 +1251,62 @@ export const builtinFilters: Record<string, BuiltinEntry> = {
 							keptKeys.push(keys[index]);
 						}
 					});
-					return buildCollection(isHash, keptKeys, kept);
+					return buildCollection(value, isHash, keptKeys, kept);
 				},
 			),
 		["callback"],
 	),
 	reduce: define(
 		(run, value, callback, initial = null) => {
-			const fn = functionArgument(callback, "reduce");
+			const { call, waits } = functionArgument(callback, "reduce");
 			const { values, keys } = entriesOf(run, value, "reduce");
-			const from = (index: number, carry: unknown): unknown => {
+			// Only a callback that can wait returns a promise to wait for. Then the call to `reduce` waits for what it
+			// returns, so the total, which may be a promise from your data, goes through `passData`, or `holdData` after a
+			// wait.
+			const from = (
+				index: number,
+				carry: unknown,
+				waited: boolean,
+			): unknown => {
 				let current = carry;
 				for (let i = index; i < values.length; i++) {
-					const result = fn(current, values[i], keys[i]);
-					if (isPromise(result)) {
+					const result = call(current, values[i], keys[i]);
+					if (waits && isPromise(result)) {
 						return result.then((resolved) =>
-							hold(from(i + 1, unhold(resolved))),
+							from(i + 1, unhold(resolved), true),
 						);
 					}
 					current = result;
 				}
-				return current;
+				return waited ? holdData(current) : waits ? passData(current) : current;
 			};
-			return from(0, initial);
+			return from(0, initial, false);
 		},
 		["callback", "initial"],
 	),
 	find: define(
 		(run, value, callback) => {
-			const fn = functionArgument(callback, "find");
+			const { call, waits } = functionArgument(callback, "find");
 			const { values, keys } = entriesOf(run, value, "find");
-			const from = (index: number): unknown => {
+			// The item found goes through `passData` or `holdData`, as in `reduce`.
+			const from = (index: number, waited: boolean): unknown => {
 				for (let i = index; i < values.length; i++) {
-					const result = fn(values[i], keys[i]);
-					if (isPromise(result)) {
+					const result = call(values[i], keys[i]);
+					if (waits && isPromise(result)) {
 						return result.then((resolved) =>
-							hold(
-								truthy(unhold(resolved)) ? (values[i] ?? null) : from(i + 1),
-							),
+							truthy(unhold(resolved))
+								? holdData(values[i] ?? null)
+								: from(i + 1, true),
 						);
 					}
-					if (truthy(result)) return values[i] ?? null;
+					if (truthy(result)) {
+						const found = values[i] ?? null;
+						return waited ? holdData(found) : waits ? passData(found) : found;
+					}
 				}
 				return null;
 			};
-			return from(0);
+			return from(0, false);
 		},
 		["callback"],
 	),

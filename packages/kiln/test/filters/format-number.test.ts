@@ -62,6 +62,24 @@ describe("edge cases", () => {
 			"invalid-argument",
 		);
 	});
+
+	test("each formatter it has to build counts against maxSteps", async () => {
+		// A fresh private-use locale each run, so no formatter is cached yet.
+		const seed = Math.random().toString(36).slice(2, 8);
+		const options = { context: { seed }, limits: { maxSteps: 2000 } };
+		expect(
+			await errorCode(
+				'{% for i in 1..50 %}{{ 1|formatNumber(locale: "en-x-" ~ seed ~ "-" ~ i) }}{% endfor %}',
+				options,
+			),
+		).toBe("limit-steps");
+		expect(
+			await render(
+				'{% for i in 1..50 %}{{ 1|formatNumber(locale: "en-x-" ~ seed) }}{% endfor %}',
+				options,
+			),
+		).toBe("1".repeat(50));
+	});
 });
 
 describe("null", () => {

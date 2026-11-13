@@ -2638,7 +2638,7 @@ class Compiler {
 				// Lets filters such as `sort` tell a key selector from a comparator.
 				Object.defineProperty(call, "length", { value: params.length });
 				Object.defineProperty(fn, "length", { value: params.length });
-				templateFunctions.set(fn, call);
+				templateFunctions.set(fn, { call, waits });
 				return fn;
 			},
 			async: false,

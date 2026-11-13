@@ -7,6 +7,7 @@ import {
 	entriesOf,
 	functionArgument,
 	Kept,
+	keyName,
 	toDate,
 	toPieces,
 	toPlainData,
@@ -62,6 +63,22 @@ describe("entriesOf", () => {
 describe("functionArgument", () => {
 	test("refuses functions that were not written in a template", () => {
 		expect(() => functionArgument(() => 1, "map")).toThrow(KilnIssue);
+	});
+});
+
+describe("keyName", () => {
+	test("names primitive keys, and gives null for others without converting them", () => {
+		expect([keyName("a"), keyName(1), keyName(true)]).toEqual([
+			"a",
+			"1",
+			"true",
+		]);
+		const key = { toString: () => "called" };
+		expect([keyName(key), keyName(Symbol("s")), keyName(() => 1)]).toEqual([
+			null,
+			null,
+			null,
+		]);
 	});
 });
 
@@ -154,6 +171,19 @@ describe("toPieces", () => {
 			new Kept("&nbsp;"),
 			"<",
 			new Kept("</b>"),
+		]);
+	});
+
+	test("keeps a script or style element's content with its start tag, to the end tag or the end", () => {
+		expect(
+			toPieces(
+				new Markup("<SCRIPT>a <b && c</SCRIPT >&amp;<style>d > e", "html"),
+			),
+		).toEqual([
+			new Kept("<SCRIPT>a <b && c"),
+			new Kept("</SCRIPT >"),
+			"&",
+			new Kept("<style>d > e"),
 		]);
 	});
 

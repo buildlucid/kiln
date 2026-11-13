@@ -33,4 +33,12 @@ describe("key order", () => {
 			"ab",
 		);
 	});
+
+	test("a sorted hash keeps its order", async () => {
+		expect(
+			await render(
+				'{{ { "2": "a", "1": "b" }|sort|merge({ "0": "c" })|keys|join }}',
+			),
+		).toBe("210");
+	});
 });

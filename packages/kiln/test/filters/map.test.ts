@@ -16,7 +16,23 @@ describe("map", () => {
 		).toBe("23");
 	});
 
+	test("keeps the order of a sorted hash", async () => {
+		expect(
+			await render('{{ { "2": "a", "1": "b" }|sort|map(v => v)|keys|join }}'),
+		).toBe("21");
+	});
+
 	test("needs an arrow function", async () => {
 		expect(await errorCode('{{ [1]|map("upper") }}')).toBe("type-error");
+	});
+
+	test("a promise from the data an arrow that never waits returns is not waited for", async () => {
+		const data = Promise.resolve("awaited");
+		expect(
+			await render("{{ same([o]|map(v => v.p)|first) }}", {
+				context: { o: { p: data } },
+				functions: { same: (v: unknown) => v === data },
+			}),
+		).toBe("true");
 	});
 });

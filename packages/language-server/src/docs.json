@@ -211,7 +211,7 @@
 			"url": "https://kilnlang.com/docs/filters/lists/#slice"
 		},
 		"sort": {
-			"markdown": "Returns a sorted copy. Without an argument, it sorts numbers, strings or dates in natural order. With a one-parameter arrow function, it sorts by the result. With a two-parameter one, it uses it to compare items, like JavaScript's `sort`. A hash keeps its keys, sorted by their values.\n\n---\n\n*page.kiln*\n\n```kiln\n{{ [3, 1, 2]|sort|join(\", \") }}\n{{ posts|sort(p => p.date)|column(\"title\")|join(\", \") }}\n{{ posts|sort((a, b) => b.views - a.views)|column(\"title\")|join(\", \") }}\n```\n\n*Output*\n\n```html\n1, 2, 3\nLayouts, Workers, Hello\nLayouts, Hello, Workers\n```",
+			"markdown": "Returns a sorted copy. Without an argument, it sorts numbers, strings or dates in natural order. With a one-parameter arrow function, it sorts by the result. With a two-parameter one, it uses it to compare items, like JavaScript's `sort`. A hash keeps its keys, sorted by their values, and `map`, `filter` and `merge` keep that order, even for keys that look like numbers.\n\n---\n\n*page.kiln*\n\n```kiln\n{{ [3, 1, 2]|sort|join(\", \") }}\n{{ posts|sort(p => p.date)|column(\"title\")|join(\", \") }}\n{{ posts|sort((a, b) => b.views - a.views)|column(\"title\")|join(\", \") }}\n```\n\n*Output*\n\n```html\n1, 2, 3\nLayouts, Workers, Hello\nLayouts, Hello, Workers\n```",
 			"url": "https://kilnlang.com/docs/filters/lists/#sort"
 		},
 		"split": {
@@ -219,11 +219,11 @@
 			"url": "https://kilnlang.com/docs/filters/strings/#split"
 		},
 		"stripTags": {
-			"markdown": "Removes HTML tags and comments. It doesn't decode entities such as `&amp;amp;`, and removing a tag never leaves a new one behind. Its result is still escaped, so don't mark it with `raw` to make it safe.\n\n---\n\n*page.kiln*\n\n```kiln\n{{ \"<p>Hello <b>world</b></p>\"|stripTags }}\n```\n\n*Output*\n\n```html\nHello world\n```",
+			"markdown": "Removes HTML tags and comments. It doesn't decode entities such as `&amp;amp;`, and removing a tag never leaves a new one behind. Its result is still escaped, so don't mark it with `raw` to make it safe. Given safe markup, it returns safe markup, with any `<` left from a tag or comment that never closes escaped.\n\n---\n\n*page.kiln*\n\n```kiln\n{{ \"<p>Hello <b>world</b></p>\"|stripTags }}\n```\n\n*Output*\n\n```html\nHello world\n```",
 			"url": "https://kilnlang.com/docs/filters/strings/#striptags"
 		},
 		"title": {
-			"markdown": "Starts each word with an upper-case letter and makes the rest lower case. Accent marks and apostrophes belong to the word they are in, so \"o'neil\" becomes \"O'neil\".\n\n---\n\n*page.kiln*\n\n```kiln\n{{ \"the QUICK brown fox\"|title }}\n```\n\n*Output*\n\n```html\nThe Quick Brown Fox\n```",
+			"markdown": "Starts each word with an upper-case letter and makes the rest lower case. Accent marks and apostrophes belong to the word they are in, so \"o'neil\" becomes \"O'neil\", and a word in quotes, such as \"'quick'\", still starts with a capital. In safe markup, inline tags such as `<b>` don't end a word, and nor do unknown and custom elements, which browsers show inline. Block tags such as `<p>`, the parts of tables, lists and selects, such as `<td>`, `<li>` and `<option>`, and `<br>` do.\n\n---\n\n*page.kiln*\n\n```kiln\n{{ \"the QUICK brown fox\"|title }}\n```\n\n*Output*\n\n```html\nThe Quick Brown Fox\n```",
 			"url": "https://kilnlang.com/docs/filters/strings/#title"
 		},
 		"trim": {

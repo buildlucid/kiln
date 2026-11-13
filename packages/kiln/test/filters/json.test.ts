@@ -34,6 +34,19 @@ describe("json", () => {
 		);
 	});
 
+	test("skips a map's object keys without calling their methods", async () => {
+		let calls = 0;
+		const key = { [Symbol.toPrimitive]: () => `called ${++calls}` };
+		const m = new Map<unknown, number>([
+			[key, 1],
+			[2, 2],
+		]);
+		expect(await render("{{ m|json|raw }}", { context: { m } })).toBe(
+			'{"2":2}',
+		);
+		expect(calls).toBe(0);
+	});
+
 	test("refuses values that contain themselves", async () => {
 		const loop: Record<string, unknown> = {};
 		loop.self = loop;
@@ -74,6 +87,17 @@ describe("iterables and limits", () => {
 		expect(
 			await errorCode("{{ [text, text, text]|json }}", {
 				context: { text: "x".repeat(5) },
+				limits: { maxOutputLength: 20 },
+			}),
+		).toBe("limit-output");
+	});
+
+	test("an indent of NaN still stops at maxOutputLength before converting the rest", async () => {
+		const loop: Record<string, unknown> = {};
+		loop.self = loop;
+		expect(
+			await errorCode("{{ [text, text, text, loop]|json(0/0) }}", {
+				context: { text: "x".repeat(10), loop },
 				limits: { maxOutputLength: 20 },
 			}),
 		).toBe("limit-output");

@@ -68,7 +68,7 @@ posts = [
 
 	<h2><code>sort</code></h2>
 
-	<p>Returns a sorted copy. Without an argument, it sorts numbers, strings or dates in natural order. With a one-parameter arrow function, it sorts by the result. With a two-parameter one, it uses it to compare items, like JavaScript's <code>sort</code>. A hash keeps its keys, sorted by their values.</p>
+	<p>Returns a sorted copy. Without an argument, it sorts numbers, strings or dates in natural order. With a one-parameter arrow function, it sorts by the result. With a two-parameter one, it uses it to compare items, like JavaScript's <code>sort</code>. A hash keeps its keys, sorted by their values, and <code>map</code>, <code>filter</code> and <code>merge</code> keep that order, even for keys that look like numbers.</p>
 
 	{{ '{{ [3, 1, 2]|sort|join(", ") }}
 {{ posts|sort(p => p.date)|column("title")|join(", ") }}

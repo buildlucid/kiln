@@ -47,4 +47,12 @@ describe("quotes and markup", () => {
 			await render('{{ ("<p>" ~ ("<b>"|escape) ~ "</p>")|raw|stripTags }}'),
 		).toBe("&lt;b&gt;");
 	});
+
+	test("safe markup's tags and comments that never close are escaped", async () => {
+		expect(
+			await render("{{ html|raw|stripTags }}|{{ comment|raw|stripTags }}", {
+				context: { html: "a &amp; <img src=x", comment: "b <!-- c" },
+			}),
+		).toBe("a &amp; &lt;img src=x|b &lt;!-- c");
+	});
 });

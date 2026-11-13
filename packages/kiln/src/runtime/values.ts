@@ -6,6 +6,12 @@ import type { TypeCheck } from "./types.js";
 
 export { BLOCKED_NAMES };
 
+/**
+ * Lists and hashes nested deeper than this are refused by `json`, `dump`, `urlEncode` and island props, so they can't
+ * overflow the stack.
+ */
+export const MAX_DATA_DEPTH = 1000;
+
 /** Returned by guarded lookups for a variable or property that does not exist. Never escapes into template values. */
 export const MISSING: unique symbol = Symbol("kiln.missing");
 
@@ -240,14 +246,20 @@ export const valueLabel = (value: unknown): string => {
 };
 
 /**
- * Arrow functions written in templates, each mapped to the version built-ins call. Built-ins that take callbacks accept
- * only these, never functions found in data. A promise from the built-ins' version may resolve to a held value; see
- * `hold`.
+ * An arrow function written in a template, as built-ins call it. `waits` is whether its body can wait: only then is a
+ * promise `call` returns waited for, and it may resolve to a held value; see `hold`. Any other promise is from your
+ * data, and is a value like any other.
  */
-export const templateFunctions = new WeakMap<
-	object,
-	(...args: unknown[]) => unknown
->();
+export type TemplateFunction = {
+	readonly call: (...args: unknown[]) => unknown;
+	readonly waits: boolean;
+};
+
+/**
+ * Arrow functions written in templates, each mapped to the version built-ins call. Built-ins that take callbacks accept
+ * only these, never functions found in data.
+ */
+export const templateFunctions = new WeakMap<object, TemplateFunction>();
 
 /** A class instance prints only when its class exposes `toString`. */
 const exposesToString = (value: object): boolean => {
