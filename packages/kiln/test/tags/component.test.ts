@@ -71,6 +71,12 @@ describe("component", () => {
 				{ templates },
 			),
 		).toBe("123");
+		expect(
+			await render(
+				'{% set x = 1 %}{% for i in [1, 2] %}{{ x }}{% for j in [1] %}{% component "box" %}{% set x = x + 1 %}{% endcomponent %}{% endfor %}{{ x }}{% endfor %}',
+				{ templates },
+			),
+		).toBe("1223");
 	});
 
 	test("can be nested, each with its own slots", async () => {
@@ -123,6 +129,16 @@ describe("slot", () => {
 		expect(
 			await render('{% component "box" %}{% endcomponent %}', { templates }),
 		).toBe("inside|outside");
+	});
+
+	test("a loop that waits in a fallback reads the fallback's variables", async () => {
+		const templates = {
+			box: '{% slot %}{% set a = 1 %}{% for i in [1, 2] %}{% include "part" with { v: a } %}{% endfor %}{% endslot %}',
+			part: "<{{ v }}>",
+		};
+		expect(
+			await render('{% component "box" %}{% endcomponent %}', { templates }),
+		).toBe("<1><1>");
 	});
 
 	test("a slot can be output more than once", async () => {

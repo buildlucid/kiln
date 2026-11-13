@@ -1,6 +1,12 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createKiln, memoryLoader } from "../../src/index.js";
-import { errorCode, readParts, render, renderError } from "../helpers.js";
+import {
+	errorCode,
+	later,
+	readParts,
+	render,
+	renderError,
+} from "../helpers.js";
 
 describe("maxSteps", () => {
 	test("stops runaway loops", async () => {
@@ -61,6 +67,19 @@ describe("maxSteps", () => {
 		).toBe("limit-steps");
 	});
 
+	test("counts the steps of loop passes that ran ahead", async () => {
+		const loop =
+			"{% for i in [1, 2, 3] %}{{ later(i) }}{{ i }}{{ i }}{% endfor %}";
+		const template = `{% if true %}${loop}${loop}{% endif %}`;
+		const options = { functions: { later } };
+		expect(
+			await errorCode(template, { ...options, limits: { maxSteps: 32 } }),
+		).toBe("limit-steps");
+		expect(
+			await render(template, { ...options, limits: { maxSteps: 33 } }),
+		).toBe("111222333111222333");
+	});
+
 	test("stops endless iterables from the host", async () => {
 		function* endless() {
 			for (let i = 0; ; i++) yield i;
@@ -109,6 +128,23 @@ describe("maxOutputLength", () => {
 		});
 		expect(error).toMatchObject({ code: "limit-output", column: 21 });
 		expect(done).not.toHaveBeenCalled();
+	});
+
+	test("stops at the output that passes the limit in output running ahead", async () => {
+		const error = await renderError(
+			'{% component "card" %}{{ text }}{% endcomponent %}',
+			{
+				context: { text: "hello" },
+				functions: { later },
+				templates: { card: '[{{ later("x") }}{% slot %}{% endslot %}]' },
+				limits: { maxOutputLength: 5 },
+			},
+		);
+		expect(error).toMatchObject({
+			code: "limit-output",
+			template: "index.kiln",
+			column: 23,
+		});
 	});
 
 	test("stops strings that could never be printed", async () => {

@@ -169,6 +169,13 @@ describe("precompile", () => {
 		expect(await kiln.render("page", { key: "b" })).toBe("a2b2");
 	});
 
+	test("precompiles a template with very many statements", async () => {
+		const kiln = createKiln({
+			loader: memoryLoader({ page: "{{ c }}".repeat(130_000) }),
+		});
+		expect(typeof (await kiln.precompile("page"))).toBe("string");
+	});
+
 	test("rejects a template with problems", async () => {
 		const kiln = createKiln({ loader: memoryLoader({ page: "{% if %}" }) });
 		await expect(kiln.precompile("page")).rejects.toBeInstanceOf(

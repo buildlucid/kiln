@@ -334,6 +334,18 @@ const setsIn = (
 	return names;
 };
 
+/** Whether statements place a component whose fills set variables, after which `#component` forgets every lookup. */
+const fillsSet = (statements: Statement[]): boolean =>
+	containsNode(
+		statements,
+		(record) =>
+			record.type === "Component" &&
+			containsNode(
+				record,
+				(inner) => inner.type === "Set" || inner.type === "SetBlock",
+			),
+	);
+
 /** Characters of text a loop gathers before writing them out. */
 const FLUSH_AT = 4096;
 
@@ -410,6 +422,15 @@ const isBlank = (statement: Statement) =>
 
 const indent = (lines: string[]): string[] => lines.map((line) => `\t${line}`);
 
+/** Cuts a map or set back to its first `size` entries, which keep the order they were added in. */
+const keepFirst = (
+	entries: Map<string, unknown> | Set<string>,
+	size: number,
+) => {
+	let i = 0;
+	for (const key of entries.keys()) if (i++ >= size) entries.delete(key);
+};
+
 /** Lines without `FORK` markers, for functions that never start passes ahead. */
 const dropForks = (lines: string[]): string[] =>
 	lines.filter((line) => line.trim() !== FORK);
@@ -422,8 +443,8 @@ class Generator {
 	/** Start and end offsets of every span generated code refers to, flattened. */
 	readonly #spans: number[] = [];
 	readonly #spanIndex = new Map<string, number>();
-	/** Declarations made once when the module is loaded, such as built-ins and frozen option hashes. */
-	readonly #constants: string[] = [];
+	/** Declarations made once when the module is loaded, such as built-ins and frozen option hashes, by their keys. */
+	readonly #constants: [key: string, line: string][] = [];
 	readonly #constantNames = new Map<string, string>();
 	readonly #runs: string[] = [];
 	/** Generator functions for runs that may wait, declared once in `create`. */
@@ -435,7 +456,10 @@ class Generator {
 	#fn = newFunction();
 	/** Plain-object flags of loop variables that generated code reads, so loops only set the ones used. */
 	readonly #plainUsed = new Set<string>();
-	/** Loops so far, for local names unique in the module, so a fill's loops never hide the loop around it. */
+	/**
+	 * Loops, slot scopes and labels so far, for local names unique in the module, so a fill's loops never hide the loop
+	 * around it, and a loop's own function never hides the names around it.
+	 */
 	#loops = 0;
 	#depth = 0;
 	/**
@@ -473,7 +497,7 @@ class Generator {
 			"\tcreate(rt) {",
 			`\t\tconst { ${HELPERS.join(", ")} } = rt;`,
 			`\t\tconst S = rt.spans([${this.#spans.join(", ")}]);`,
-			...this.#constants.map((line) => `\t\t${line}`),
+			...this.#constants.map(([, line]) => `\t\t${line}`),
 			...this.#declarations.map((line) => `\t\t${line}`),
 			"\t\treturn [",
 			...this.#runs,
@@ -513,7 +537,7 @@ class Generator {
 		const plan = planOf(effects, false);
 		const strict = planOf(effects, true);
 		// Statements a run must end at, so the closures' sequence can start the statements after them early.
-		const stops: number[] = [];
+		let stops: number[] = [];
 		// A layout's blocks get runs of their own. While the page's top-level statements wait, a block waits for them,
 		// and the runs between blocks can start; see `Gate`.
 		if (top) {
@@ -521,8 +545,14 @@ class Generator {
 				if (statement.type === "Block") stops.push(index - 1, index);
 			});
 		}
-		const stopFrom = (index: number) =>
-			Math.min(list.length - 1, ...stops.filter((stop) => stop >= index));
+		// The first stop from `index`. Runs only move forward, so stops behind it are dropped, keeping long lists linear.
+		const stopFrom = (index: number) => {
+			stops = stops.filter((stop) => stop >= index);
+			return stops.reduce(
+				(first, stop) => (stop < first ? stop : first),
+				list.length - 1,
+			);
+		};
 		let i = 0;
 		while (i < list.length) {
 			if (searchOnly) {
@@ -717,8 +747,9 @@ class Generator {
 
 	/**
 	 * Declarations at the start of a generated function: steps are counted in a local, see `#function`, and `b` marks
-	 * where the current run of text and outputs starts in `s`, see `#parts`. Checks the abort signal too, since a
-	 * function may continue a run after a wait.
+	 * where the current run of text and outputs starts in `s`, see `#parts`, and `room` is how long `out` and `s` may
+	 * get before the output limit needs checking: none in output running ahead, which counts with the output it joins.
+	 * Checks the abort signal too, since a function may continue a run after a wait.
 	 */
 	#start(span: string): string[] {
 		const fn = this.#fn;
@@ -732,6 +763,7 @@ class Generator {
 			"const state = run.state;",
 			"const maxSteps = state.maxSteps;",
 			"const maxSize = state.maxSize;",
+			"const room = out.ahead === null ? maxSize : -1;",
 			"let steps = state.steps;",
 			"const signal = state.signal;",
 			`signal !== undefined && signal.aborted && aborted(run, ${span});`,
@@ -753,26 +785,28 @@ class Generator {
 		}
 	}
 
-	/** Returns a function that forgets everything generated since, such as constants and queued lists. */
+	/**
+	 * Returns a function that forgets everything generated since, such as constants and queued lists. Everything it
+	 * restores only grows, so it keeps sizes and cuts back to them, rather than copy what a long run has gathered.
+	 */
 	#snapshot(): () => void {
 		const constants = this.#constants.length;
-		const names = [...this.#constantNames.keys()];
 		const pending = this.#pending.length;
 		const declarations = this.#declarations.length;
 		const fn = this.#fn;
-		const saved = {
-			...fn,
-			variables: new Map(fn.variables),
-			plainUsed: new Set(fn.plainUsed),
-		};
+		const { variables, plainUsed, ...counts } = fn;
+		const variableCount = variables.size;
+		const plainCount = plainUsed.size;
 		return () => {
-			this.#constants.length = constants;
-			for (const key of this.#constantNames.keys()) {
-				if (!names.includes(key)) this.#constantNames.delete(key);
+			for (const [key] of this.#constants.splice(constants)) {
+				this.#constantNames.delete(key);
 			}
 			this.#pending.length = pending;
 			this.#declarations.length = declarations;
-			this.#fn = saved;
+			keepFirst(variables, variableCount);
+			keepFirst(plainUsed, plainCount);
+			Object.assign(fn, counts);
+			this.#fn = fn;
 		};
 	}
 
@@ -834,7 +868,7 @@ class Generator {
 		if (name === undefined) {
 			name = `${prefix}${this.#constantNames.size}`;
 			this.#constantNames.set(key, name);
-			this.#constants.push(`const ${name} = ${value};`);
+			this.#constants.push([key, `const ${name} = ${value};`]);
 		}
 		return name;
 	}
@@ -950,7 +984,8 @@ class Generator {
 	 * Checks the output limit where the closures do, given a list's statements and their lines. The closures print each
 	 * run of text and outputs as one string, see `printParts`: an output fails when that string alone is too long, and
 	 * the run fails when writing it makes the output too long, located at its start. Generated code gathers text in
-	 * `s` for longer, so it marks where each run starts in `b`, and checks the whole output after each run.
+	 * `s` for longer, so it marks where each run starts in `b`, and checks the whole output after each run. Output
+	 * running ahead writes each run as the closures do, since others count with it. See `#start`.
 	 */
 	#parts(list: Statement[], groups: string[][]): string[][] {
 		const isPart = (statement: Statement) =>
@@ -975,9 +1010,10 @@ class Generator {
 			const last = run.length - 1;
 			run[last] = [
 				...(run[last] as string[]),
-				`if (out.s.length + s.length > maxSize) write(run, out, s, ${at});`,
+				`if (out.s.length + s.length > room) { write(run, out, s, ${at}); s = ""; }`,
 			];
-			result.push(...run);
+			// One at a time, since a long run has more groups than a call can take as arguments.
+			for (const group of run) result.push(group);
 			i = end;
 		}
 		return result;
@@ -999,7 +1035,7 @@ class Generator {
 		// a run of text and outputs checks the run's text, and a call to one of your functions, which the closures write
 		// on its own, checks the whole output. See `#parts`.
 		const limit = this.#isHostCall(expression)
-			? `if (out.s.length + s.length > maxSize) write(run, out, s, ${span});`
+			? `if (out.s.length + s.length > room) { write(run, out, s, ${span}); s = ""; }`
 			: `if (s.length - b > maxSize) write(run, out, s, ${span});`;
 		if (expression.type === "Literal") {
 			return [step, `s += ${emitted(expression.value)};`, limit];
@@ -1141,10 +1177,19 @@ class Generator {
 				? this.#loopFunction(statement, passContext, loop)
 				: null;
 		const range = looped ? null : literalRange(statement.iterable);
-		const paused =
-			looped || range
-				? null
-				: this.#loopGenerator(statement, passContext, loop);
+		const paused = looped
+			? null
+			: this.#loopGenerator(statement, passContext, loop, range);
+		const generated = paused
+			? [
+					...paused,
+					...this.#wait(
+						span,
+						`drive(LG${id}(run, out, 0, ${length}))`,
+						context.top,
+					),
+				]
+			: null;
 		const body =
 			looped || paused
 				? []
@@ -1153,7 +1198,15 @@ class Generator {
 			? this.#body(statement.alternate, context)
 			: [];
 		if (range) {
-			return this.#rangeLoop(statement, context, loop, range, body, alternate);
+			return this.#rangeLoop(
+				statement,
+				context,
+				loop,
+				range,
+				body,
+				alternate,
+				generated,
+			);
 		}
 		const passes = looped
 			? this.#wait(
@@ -1161,25 +1214,16 @@ class Generator {
 					`${looped}(run, ${context.scope}, out, ${values}, ${length}, 0, ${length}${hasKeys ? `, ${keys}` : ""})`,
 					context.top,
 				)
-			: paused
-				? [
-						...paused,
-						...this.#wait(
-							span,
-							`drive(LG${id}(run, out, 0, ${length}))`,
-							context.top,
-						),
-					]
-				: [
-						`for (let ${index} = 0; ${index} < ${length}; ${index}++) {`,
-						...indent(this.#pass(loop, true)),
-						...indent(body),
-						`\tif (s.length > ${FLUSH_AT}) {`,
-						`\t\twrite(run, out, s, ${span});`,
-						'\t\ts = "";',
-						"\t}",
-						"}",
-					];
+			: (generated ?? [
+					`for (let ${index} = 0; ${index} < ${length}; ${index}++) {`,
+					...indent(this.#pass(loop, true)),
+					...indent(body),
+					`\tif (s.length > ${FLUSH_AT}) {`,
+					`\t\twrite(run, out, s, ${span});`,
+					'\t\ts = "";',
+					"\t}",
+					"}",
+				]);
 		return [
 			this.#checkedStep(span),
 			...this.#value(statement.iterable, context, iterable),
@@ -1199,14 +1243,18 @@ class Generator {
 			...(hasKeys ? [`\tconst ${keys} = ${items}.keys;`] : []),
 			...indent(passes),
 			"}",
-			// Variables the body set may live outside the loop, so later lookups start again.
-			...sets.flatMap((name) => this.#forget(name)),
+			// Variables the body set may live outside the loop, so later lookups start again. Passes in a function of their
+			// own forget every lookup there after a component whose fills set variables, so this function must too.
+			...((looped || paused) && fillsSet(statement.body)
+				? this.#forgetAll()
+				: sets.flatMap((name) => this.#forget(name))),
 		];
 	}
 
 	/**
 	 * A loop over a range of integer literals, such as `1..5`, counts instead of making the array. It charges the
-	 * range's steps and checks its length as `range` does.
+	 * range's steps and checks its length as `range` does. `generated` runs the passes when they may pause, see
+	 * `#loopGenerator`.
 	 */
 	#rangeLoop(
 		statement: Extract<Statement, { type: "For" }>,
@@ -1215,12 +1263,12 @@ class Generator {
 		range: { from: number; to: number },
 		body: string[],
 		alternate: string[],
+		generated: string[] | null,
 	): string[] {
 		const node = statement.iterable as Extract<Expression, { type: "Binary" }>;
 		const rangeSpan = this.#span(node.span);
 		const count = Math.abs(range.to - range.from) + 1;
-		const direction = range.to < range.from ? "-" : "+";
-		const { span, length, index, value, key, hasKeys } = loop;
+		const { span, length, index } = loop;
 		return [
 			this.#checkedStep(span),
 			`const ${length} = ${count};`,
@@ -1229,29 +1277,40 @@ class Generator {
 			...(alternate.length > 0
 				? [`if (${length} === 0) {`, ...indent(alternate), "}"]
 				: []),
-			`for (let ${index} = 0; ${index} < ${length}; ${index}++) {`,
-			`\t${this.#checkedStep(span)}`,
+			...(generated ?? [
+				`for (let ${index} = 0; ${index} < ${length}; ${index}++) {`,
+				...indent(this.#rangePass(loop, range)),
+				...indent(body),
+				`\tif (s.length > ${FLUSH_AT}) {`,
+				`\t\twrite(run, out, s, ${span});`,
+				'\t\ts = "";',
+				"\t}",
+				"}",
+			]),
+			...(generated && fillsSet(statement.body)
+				? this.#forgetAll()
+				: loop.sets.flatMap((name) => this.#forget(name))),
+		];
+	}
+
+	/** The start of a pass over a range: counts a step, makes the pass's scope and binds the loop's variables. */
+	#rangePass(loop: LoopNames, range: { from: number; to: number }): string[] {
+		const { span, index, value, key, hasKeys } = loop;
+		const direction = range.to < range.from ? "-" : "+";
+		return [
+			this.#checkedStep(span),
 			...(loop.scope
 				? [
-						`\tconst ${loop.scope} = childScope(${loop.outer});`,
-						...indent(loop.sets.flatMap((name) => this.#forget(name))),
+						`const ${loop.scope} = childScope(${loop.outer});`,
+						...loop.sets.flatMap((name) => this.#forget(name)),
 					]
 				: []),
-			`\tconst ${value} = ${range.from} ${direction} ${index};`,
-			...(this.#plainUsed.has(`p${value}`)
-				? [`\tconst p${value} = false;`]
-				: []),
-			...(hasKeys ? [`\tconst ${key} = ${index};`] : []),
+			`const ${value} = ${range.from} ${direction} ${index};`,
+			...(this.#plainUsed.has(`p${value}`) ? [`const p${value} = false;`] : []),
+			...(hasKeys ? [`const ${key} = ${index};`] : []),
 			...(hasKeys && this.#plainUsed.has(`p${key}`)
-				? [`\tconst p${key} = false;`]
+				? [`const p${key} = false;`]
 				: []),
-			...indent(body),
-			`\tif (s.length > ${FLUSH_AT}) {`,
-			`\t\twrite(run, out, s, ${span});`,
-			'\t\ts = "";',
-			"\t}",
-			"}",
-			...loop.sets.flatMap((name) => this.#forget(name)),
 		];
 	}
 
@@ -1447,13 +1506,14 @@ class Generator {
 	 * A loop whose passes may pause anywhere, such as at a call to one of your functions, as a generator of its own over
 	 * the index to start at. It is declared where the loop is, so it reads the locals around it, such as the loops
 	 * outside. When a pass pauses, the passes after it start at once in another run of the generator, when they may;
-	 * see `startAhead`. The loop then stops after that pass and waits for them. Returns the generator's lines, or null
-	 * when no pass waits.
+	 * see `startAhead`. The loop then stops after that pass and waits for them. A loop over a `range` counts its passes
+	 * rather than read its items. Returns the generator's lines, or null when no pass waits.
 	 */
 	#loopGenerator(
 		statement: Extract<Statement, { type: "For" }>,
 		context: Context,
 		loop: LoopNames,
+		range: { from: number; to: number } | null,
 	): string[] | null {
 		if (!effectsOf(statement.body, this.#env).waits) return null;
 		const outer = this.#fn;
@@ -1483,7 +1543,9 @@ class Generator {
 					`${tabs}}`,
 				];
 			});
-			const pass = this.#pass(loop, true);
+			const pass = range
+				? this.#rangePass(loop, range)
+				: this.#pass(loop, true);
 			const reads = this.#fn.reads;
 			return [
 				`const ${name} = function* (run, out, ${index}, stop) {`,
@@ -1511,6 +1573,8 @@ class Generator {
 						// The passes ahead locate their own errors.
 						...(reads ? ["\tat = null;"] : []),
 						`\tyield ${ahead}.join();`,
+						// The passes ahead counted steps too.
+						"\tsteps = state.steps;",
 						"}",
 						"state.steps = steps;",
 						`write(run, out, s, ${span});`,
@@ -1549,14 +1613,15 @@ class Generator {
 
 	/** Writes out `FORGET_ALL`, once the current function's lookups are all known. */
 	#forgetLines(lines: string[]): string[] {
-		const forget = [...this.#fn.variables.values()]
-			.map(({ value }) => `${value} = undefined;`)
-			.join(" ");
-		return lines.map((line) =>
-			line.endsWith(FORGET_ALL)
-				? line.slice(0, -FORGET_ALL.length) + forget
-				: line,
-		);
+		// Made only when needed, since a long run has many lookups and is written out in many groups.
+		let forget: string | undefined;
+		return lines.map((line) => {
+			if (!line.endsWith(FORGET_ALL)) return line;
+			forget ??= [...this.#fn.variables.values()]
+				.map(({ value }) => `${value} = undefined;`)
+				.join(" ");
+			return line.slice(0, -FORGET_ALL.length) + forget;
+		});
 	}
 
 	/** Forgets lookups of a variable that `set` may have changed. */
@@ -1862,13 +1927,14 @@ class Generator {
 	): string[] {
 		const span = this.#span(statement.span);
 		const fill = this.#temp();
-		// The fallback renders in a scope of its own, so variables it declares stay inside it.
+		// The fallback renders in a scope of its own, so variables it declares stay inside it. Its name is unique in the
+		// module, rather than a temporary, so a loop function inside the fallback, which has temporaries of its own, sees it.
 		const sets = [...setsIn(statement.body)];
-		const scope = sets.length > 0 ? this.#temp() : context.scope;
+		const scope = sets.length > 0 ? `sl${this.#loops++}` : context.scope;
 		let fallback = this.#body(statement.body, { ...context, scope });
 		if (sets.length > 0) {
 			fallback = [
-				`${scope} = childScope(${context.scope});`,
+				`const ${scope} = childScope(${context.scope});`,
 				...fallback,
 				...sets.flatMap((name) => this.#forget(name)),
 			];
