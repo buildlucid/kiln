@@ -1,12 +1,22 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
 	createKiln,
+	deferIslands,
 	type KilnCache,
 	memoryCache,
 	memoryLoader,
+	streamIslands,
 	withRender,
 } from "../../src/index.js";
-import { errorCode, lines, render, renderError, settle } from "../helpers.js";
+import {
+	errorCode,
+	lines,
+	readParts,
+	render,
+	renderError,
+	renderStream,
+	settle,
+} from "../helpers.js";
 
 /** A store that records what it saves. */
 const recording = () => {
@@ -409,5 +419,49 @@ describe("cache tags", () => {
 				functions: { tagNumber },
 			}),
 		).toBe("host-error");
+	});
+});
+
+describe("cached", () => {
+	/** Says whether it runs inside a cached section, as a function reading request data would check. */
+	const where = withRender((render) => (render.cached ? "saved" : "live"));
+	const functions = { where };
+
+	test("tells functions whether they run inside a cached section, with or without a store", async () => {
+		const template =
+			'{{ where() }} {% cache "a" %}{{ where() }} {% include "part" %}{% endcache %} {{ where() }}';
+		const templates = { part: "{{ where() }}" };
+		expect(await render(template, { functions, templates })).toBe(
+			"live saved saved live",
+		);
+		expect(
+			await render(template, { functions, templates, cache: memoryCache() }),
+		).toBe("live saved saved live");
+	});
+
+	test("is true in islands that render in place inside a cached section, but not in deferred ones", async () => {
+		const template =
+			'{% cache "a" %}{% island "part" %}…{% endisland %}{% endcache %}';
+		const templates = { part: "{{ where() }}" };
+		const parts = await readParts(
+			await renderStream(template, {
+				functions,
+				templates,
+				cache: memoryCache(),
+				islands: streamIslands(),
+			}),
+		);
+		expect(parts.join("")).toBe("saved");
+
+		const islands = deferIslands({ url: "/i/" });
+		const kiln = createKiln({
+			loader: memoryLoader({ ...templates, index: template }),
+			functions,
+			cache: memoryCache(),
+		});
+		await kiln.render("index", {}, { islands });
+		const [entry] = Object.values(islands.manifest);
+		if (!entry) throw new Error("Expected an island");
+		expect(await kiln.render(entry.template, entry.props)).toBe("live");
 	});
 });

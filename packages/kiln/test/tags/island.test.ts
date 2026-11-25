@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vite-plus/test";
 import {
 	createKiln,
@@ -179,6 +180,86 @@ describe("island", () => {
 		expect(output).toMatch(
 			/^<kiln-island src="\/i\?a=&quot;&amp;id=[0-9a-f]{16}">/,
 		);
+	});
+
+	test("marks each element to carry the page's query string with query: true", async () => {
+		const islands = deferIslands({ url: "/i/", script: false, query: true });
+		const output = await render(
+			'{% island "components/stock" with { id: 1 } %}…{% endisland %}',
+			{ templates, islands },
+		);
+		const [id] = Object.keys(islands.manifest);
+		expect(output).toBe(`<kiln-island src="/i/${id}" query>…</kiln-island>`);
+	});
+
+	test("keeps copies of a section with and without query apart", async () => {
+		const cache = memoryCache();
+		const template =
+			'{% cache "nav" %}{% island "components/stock" with { id: 1 } %}{% endisland %}{% endcache %}';
+		const run = (query: boolean) =>
+			render(template, {
+				templates,
+				cache,
+				islands: deferIslands({ url: "/i/", script: false, query }),
+			});
+		expect(await run(false)).not.toContain(" query");
+		expect(await run(true)).toContain(" query>");
+	});
+
+	test("the element fetches its src, followed by the page's query string when it has the query attribute", () => {
+		/** Runs the script on a page at `search`, connects an element with each set of attributes, and returns what they fetched. */
+		const fetchedOn = (search: string, elements: Record<string, string>[]) => {
+			const fetched: string[] = [];
+			class FakeElement {
+				style = { display: "" };
+				readonly attributes = new Map<string, string>();
+				getAttribute(name: string) {
+					return this.attributes.get(name) ?? null;
+				}
+				hasAttribute(name: string) {
+					return this.attributes.has(name);
+				}
+			}
+			let Island:
+				| (new () => FakeElement & { connectedCallback(): void })
+				| undefined;
+			runInNewContext(islandScript, {
+				HTMLElement: FakeElement,
+				customElements: {
+					get: () => Island,
+					define: (_name: string, element: typeof Island) => {
+						Island = element;
+					},
+				},
+				location: { search },
+				fetch: (url: string) => {
+					fetched.push(url);
+					return new Promise(() => {});
+				},
+			});
+			if (!Island) throw new Error("Expected the script to define kiln-island");
+			for (const attributes of elements) {
+				const element = new Island();
+				for (const [name, value] of Object.entries(attributes)) {
+					element.attributes.set(name, value);
+				}
+				element.connectedCallback();
+			}
+			return fetched;
+		};
+
+		expect(
+			fetchedOn("?colour=red&size=m", [
+				{ src: "/i/abc", query: "" },
+				{ src: "/i?id=abc", query: "" },
+				{ src: "/i/abc" },
+			]),
+		).toEqual([
+			"/i/abc?colour=red&size=m",
+			"/i?id=abc&colour=red&size=m",
+			"/i/abc",
+		]);
+		expect(fetchedOn("", [{ src: "/i/abc", query: "" }])).toEqual(["/i/abc"]);
 	});
 
 	test("copies hashes and maps in props as JSON", async () => {

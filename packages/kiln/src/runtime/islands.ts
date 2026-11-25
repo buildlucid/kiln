@@ -63,6 +63,8 @@ export type DeferredIslands = {
 	readonly url: string;
 	/** Whether Kiln writes the `<kiln-island>` script before the first island of each render. */
 	readonly script: boolean;
+	/** Whether each island's request carries the page's query string, after its own `src`. */
+	readonly query: boolean;
 	/** Every island deferred so far, by id. */
 	readonly manifest: IslandManifest;
 };
@@ -79,14 +81,16 @@ export type DeferredIslands = {
 export const deferIslands = ({
 	url,
 	script = true,
+	query = false,
 }: {
 	url: string;
 	script?: boolean;
+	query?: boolean;
 }): DeferredIslands => {
 	if (typeof url !== "string") {
 		throw new TypeError("deferIslands needs a url");
 	}
-	return { mode: "defer", url, script, manifest: {} };
+	return { mode: "defer", url, script, query, manifest: {} };
 };
 
 /** The `islands` render option for `renderStream`. Make it with `streamIslands`. */
@@ -118,13 +122,14 @@ export type IslandMode = DeferredIslands | StreamedIslands;
  * inline scripts, with `script: false`.
  *
  * - A deferred island's element fetches its `src`, and replaces itself with the response when it succeeds and is HTML.
+ *   With a `query` attribute, the page's query string follows the `src`'s own.
  * - A streamed island's HTML arrives in a `<template>`, followed by `<kiln-island fill="n">`, which moves it in place of
  *   `<kiln-island stream="n">` once the template is parsed.
  *
  * Otherwise the fallback stays. Kept short and plain, since it is written into pages.
  */
 export const islandScript =
-	'customElements.get("kiln-island")||customElements.define("kiln-island",class extends HTMLElement{connectedCallback(){if(this.k)return;this.k=1;this.style.display="contents";const p=h=>document.createRange().createContextualFragment(h),f=this.getAttribute("fill"),s=this.getAttribute("src");if(f){const t=this.previousElementSibling,e=document.querySelector(`kiln-island[stream="${f}"]`);if(e&&t&&t.localName=="template")e.replaceWith(p(t.innerHTML)),t.remove();this.remove()}else if(s)fetch(s).then(r=>r.ok&&/^text\\/html/.test(r.headers.get("content-type"))?r.text():null).then(h=>{if(h!=null)this.replaceWith(p(h))},()=>{})}});';
+	'customElements.get("kiln-island")||customElements.define("kiln-island",class extends HTMLElement{connectedCallback(){if(this.k)return;this.k=1;this.style.display="contents";const p=h=>document.createRange().createContextualFragment(h),f=this.getAttribute("fill"),s=this.getAttribute("src"),q=this.hasAttribute("query")?location.search.slice(1):"";if(f){const t=this.previousElementSibling,e=document.querySelector(`kiln-island[stream="${f}"]`);if(e&&t&&t.localName=="template")e.replaceWith(p(t.innerHTML)),t.remove();this.remove()}else if(s)fetch(q?s+(s.includes("?")?"&":"?")+q:s).then(r=>r.ok&&/^text\\/html/.test(r.headers.get("content-type"))?r.text():null).then(h=>{if(h!=null)this.replaceWith(p(h))},()=>{})}});';
 
 /**
  * Copies an island's props as JSON values, or fails naming the first value that isn't one. Hashes may be maps, and

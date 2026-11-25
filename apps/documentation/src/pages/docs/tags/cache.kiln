@@ -89,6 +89,32 @@ cache.clear({ tags: ["collection:pages"] });
 		<li>Tags don't change the key. They tell the store which copies to clear.</li>
 	</ul>
 
+	<h2>Data from the request</h2>
+
+	<p>A saved copy is shown to every request with the same key. So a section mustn't hold data that changes from one request to the next, such as the visitor's query string or name. A function can check <code>render.cached</code> and leave that data out inside a cached section:</p>
+
+	{% apply highlight("ts") %}
+		{% verbatim %}
+import { createKiln, memoryCache, withRender } from "@lucidkiln/core";
+
+const kiln = createKiln<{ url: URL }>({
+	loader,
+	cache: memoryCache(),
+	functions: {
+		query: withRender((render, name: string) =>
+			render.cached ? null : render.state.url.searchParams.get(name),
+		),
+	},
+});
+		{% endverbatim %}
+	{% endapply %}
+
+	<ul>
+		<li><code>cached</code> is true anywhere inside a cached section, including the templates it includes and the islands that render in place inside it.</li>
+		<li>It is true even without a store, so a template works the same with and without one.</li>
+		<li>A deferred island renders on its own, so <code>cached</code> is false there. See <a href="/docs/tags/island/#query-strings">Query strings</a> on the island page.</li>
+	</ul>
+
 	<h2>Scope</h2>
 
 	<p>The section can read the variables around it. Variables set inside it stay inside it, even ones that already exist outside, so a saved copy leaves the same variables behind as a fresh render. That includes variables set by blocks the section places and by fills of components it renders.</p>

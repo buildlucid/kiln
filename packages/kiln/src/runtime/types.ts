@@ -251,6 +251,11 @@ export type RenderInfo<State = unknown> = {
 	template: string;
 	signal: AbortSignalLike | undefined;
 	/**
+	 * Whether the call runs inside a cached section, whose output later renders may reuse, so it mustn't hold data that
+	 * changes between requests. True even without a store, so templates work the same with and without one.
+	 */
+	cached: boolean;
+	/**
 	 * Tags the cached section the call runs in, and every cached section around it, so a store can clear its copies
 	 * when that data changes. Does nothing outside a cached section.
 	 */
@@ -442,6 +447,7 @@ export class Run {
 			timeZone: this.state.timeZone,
 			template: this.template.name,
 			signal: this.state.signal,
+			cached: Boolean(this.capture?.section),
 			tagCache: (...tags) => {
 				const section = this.capture?.section;
 				for (const tag of tags) {

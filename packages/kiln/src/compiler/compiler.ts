@@ -1732,7 +1732,7 @@ class Compiler {
 					out,
 					scope,
 					islands,
-					`src="${escapeHtml(islands.url + id)}"`,
+					`src="${escapeHtml(islands.url + id)}"${islands.query ? " query" : ""}`,
 				);
 			}
 			const state = run.state;
@@ -1927,7 +1927,7 @@ class Compiler {
 			const { locale, timeZone, islands } = run.state;
 			const key = `${JSON.stringify(run.state.env.cacheNamespace)}|${templateName}|${locale}|${timeZone}|${JSON.stringify(parts)}`;
 			return islands?.mode === "defer"
-				? `${key}|islands|${JSON.stringify([islands.url, islands.script])}`
+				? `${key}|islands|${JSON.stringify([islands.url, islands.script, islands.query])}`
 				: key;
 		};
 		const lifetime = (run: Run, value: unknown) => {

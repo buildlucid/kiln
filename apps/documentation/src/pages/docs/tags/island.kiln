@@ -91,6 +91,7 @@ await writeFile("build/islands.json", JSON.stringify(islands.manifest));
 		<tbody>
 			<tr><td><code>url</code></td><td>Required</td><td>The text before each island's id in its <code>src</code></td></tr>
 			<tr><td><code>script</code></td><td><code>true</code></td><td>Whether Kiln adds the script that runs <code>&lt;kiln-island&gt;</code>. See <a href="#content-security-policy">Content Security Policy</a></td></tr>
+			<tr><td><code>query</code></td><td><code>false</code></td><td>Whether each island's request carries the page's query string. See <a href="#query-strings">Query strings</a></td></tr>
 		</tbody>
 	</table>
 
@@ -140,6 +141,32 @@ export default {
 		<li>Choose the caching for each island. Use <code>public</code> with a short <code>max-age</code> for data everyone sees, and <code>private</code> for one visitor's data.</li>
 		<li><code>x-robots-tag: noindex</code> stops search engines listing island responses as pages.</li>
 		<li>Islands inside an island render in place, since the island is already live.</li>
+	</ul>
+
+	<h3>Query strings</h3>
+
+	<p>An island's request is its own, so by default it doesn't carry the page's query string. Pass <code>query: true</code> and each island's request carries it too. Then a page saved once for every visitor can show what changes with the query string, such as search results or a "message sent" notice, in an island.</p>
+
+	{% apply highlight("ts") %}
+		{% verbatim %}
+const islands = deferIslands({ url: "/_islands/", query: true });
+		{% endverbatim %}
+	{% endapply %}
+
+	<p>The island from the top of this page becomes:</p>
+
+	{% apply highlight("html") %}
+		{% verbatim %}
+<kiln-island src="/_islands/4f0b6c1d9e2a7385" query>
+	<p>Checking stock…</p>
+</kiln-island>
+		{% endverbatim %}
+	{% endapply %}
+
+	<ul>
+		<li>On <code>/products?colour=red</code>, it fetches <code>/_islands/4f0b6c1d9e2a7385?colour=red</code>.</li>
+		<li>When <code>url</code> has a query string of its own, such as <code>"/_islands?id="</code>, the page's parameters come after it. Read the first value of your own parameters, in case the page has one with the same name.</li>
+		<li>The query string comes from the visitor, so check it as you would on any page.</li>
 	</ul>
 
 	<h2>Streaming islands</h2>
@@ -197,7 +224,7 @@ const stream = await kiln.renderStream("pages/product", { product }, {
 	<p>Kiln adds a small script before the first deferred or streamed island in each page. It defines <code>&lt;kiln-island&gt;</code>:</p>
 
 	<ul>
-		<li>As soon as a deferred island's element is on the page, it fetches its <code>src</code>. A streamed island waits for its HTML to arrive.</li>
+		<li>As soon as a deferred island's element is on the page, it fetches its <code>src</code>, with the page's query string when it has the <code>query</code> attribute. A streamed island waits for its HTML to arrive.</li>
 		<li>If the response succeeds and is HTML, the element replaces itself with it. Scripts in the HTML run.</li>
 		<li>If the request fails, or JavaScript is off, the fallback stays.</li>
 		<li>The element has <code>display: contents</code>, so it doesn't change the page's layout.</li>
@@ -220,5 +247,5 @@ await writeFile("build/kiln-island.js", islandScript);
 
 	<h2>Islands in cached sections</h2>
 
-	<p>A <a href="/docs/tags/cache/"><code>cache</code></a> section can hold islands. A saved copy remembers its deferred islands, so reusing it in a later render still adds them to the manifest. Copies rendered in place and copies with deferred islands are saved separately. Streamed islands render in place inside a cached section.</p>
+	<p>A <a href="/docs/tags/cache/"><code>cache</code></a> section can hold islands. A saved copy remembers its deferred islands, so reusing it in a later render still adds them to the manifest. Copies rendered in place and copies with deferred islands are saved separately, and so are copies made with different <code>deferIslands</code> options. Streamed islands render in place inside a cached section.</p>
 {% endblock %}
