@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.0
+
+- Added `cached` to the render info that `withRender` functions get. It says whether the call runs inside a cached section, so a function can leave out data that changes between requests, such as the query string. ([00b1fbf](https://github.com/buildlucid/kiln/commit/00b1fbfc5b52c3464e92ee4d8bbb191dbf97c4f4))
+- Added `query` to `deferIslands`, so each deferred island's request carries the page's query string. The `<kiln-island>` script has changed, so update any Content Security Policy hash you keep for it. ([00b1fbf](https://github.com/buildlucid/kiln/commit/00b1fbfc5b52c3464e92ee4d8bbb191dbf97c4f4))
+
 ## 1.8.0
 
 - Regenerate precompiled templates after upgrading, as with every release. Modules from earlier versions are refused. ([3c0a5fb](https://github.com/buildlucid/kiln/commit/3c0a5fb24751d289dbd685b57e6d2db5004d2970))
