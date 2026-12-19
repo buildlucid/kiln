@@ -299,8 +299,8 @@ export class RenderState {
 	islands: IslandMode | null = null;
 	/** The HTML of each streamed island, filling `<kiln-island stream="n">` at index n - 1, for `renderStream` to send. */
 	streamed: Promise<string>[] | null = null;
-	/** Where the page supplied the island script, so saved sections can omit it on a later page. */
-	islandScript: { out: Out; offset: number } | null = null;
+	/** Whether an island wrote its script directly to the page, outside captured markup. */
+	islandScript = false;
 	/** Concurrent cache operations at the page level. Nested sections track their own. */
 	pendingCopies: PendingCopies | null = null;
 	/**

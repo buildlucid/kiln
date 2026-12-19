@@ -1721,12 +1721,7 @@ class Compiler {
 			if (islands.script && !state.islandScript) {
 				opening = ISLAND_SCRIPT + opening;
 				// A capture may never be output, so an island in one brings its own script.
-				if (isRoot(state, out)) {
-					state.islandScript = {
-						out,
-						offset: out.s.length + (indent?.length ?? 0),
-					};
-				}
+				if (isRoot(state, out)) state.islandScript = true;
 			}
 			write(
 				run,
@@ -1963,13 +1958,16 @@ class Compiler {
 			const { locale, timeZone, islands } = run.state;
 			const key = `${JSON.stringify(run.state.env.cacheNamespace)}|${templateName}|${locale}|${timeZone}|${JSON.stringify(parts)}`;
 			if (islands?.mode !== "defer") return key;
-			// Captured markup may never reach the page. Its islands only need their own script
-			// when the page hasn't supplied one yet.
-			const capture =
-				islands.script && !isRoot(run.state, out)
-					? Boolean(run.state.islandScript)
-					: null;
-			return `${key}|islands|${JSON.stringify([islands.url, islands.script, islands.query, capture])}`;
+			// A script can end up anywhere in captured markup, or nowhere if it is never printed.
+			// Keep the HTML as rendered and only reuse it in the same script context.
+			const script = !islands.script
+				? false
+				: run.state.islandScript
+					? "sent"
+					: isRoot(run.state, out)
+						? "page"
+						: "capture";
+			return `${key}|islands|${JSON.stringify([islands.url, script, islands.query])}`;
 		};
 		const lifetime = (run: Run, value: unknown) => {
 			if (value === null || value === undefined) return null;

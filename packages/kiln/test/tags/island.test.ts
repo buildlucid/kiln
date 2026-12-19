@@ -387,7 +387,29 @@ describe("island", () => {
 		expect(await run(false)).toBe(single);
 	});
 
-	test("a reused section adds the script when another island wrote it first", async () => {
+	test.each([false, true])(
+		"replays a captured island exactly as rendered (printed: %s)",
+		async (printed) => {
+			const cache = memoryCache();
+			const island =
+				'{% island "components/stock" with { id: 1 } %}{% endisland %}';
+			const template = `{% if first %}${island}{% endif %}{% cache "nav" %}<nav>{% set item %}${island}{% endset %}${printed ? "{{ item }}" : ""}</nav>{% endcache %}`;
+			for (const first of [false, true]) {
+				const run = () =>
+					render(template, {
+						templates,
+						cache,
+						islands: deferIslands({ url: "/i/" }),
+						context: { first },
+					});
+				const fresh = await run();
+				expect(fresh.split(script).length - 1).toBe(first || printed ? 1 : 0);
+				expect(await run()).toBe(fresh);
+			}
+		},
+	);
+
+	test("a section adds the script when it becomes the first island", async () => {
 		const cache = memoryCache();
 		const island =
 			'{% island "components/stock" with { id: id } %}{% endisland %}';

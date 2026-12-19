@@ -1,11 +1,6 @@
 import type { Span } from "../source.js";
-import { atFront, branchOutput, isRoot, joinOutput } from "./ahead.js";
-import {
-	ISLAND_SCRIPT,
-	type IslandEntry,
-	type JsonValue,
-	recordIsland,
-} from "./islands.js";
+import { atFront, branchOutput, joinOutput } from "./ahead.js";
+import { type IslandEntry, type JsonValue, recordIsland } from "./islands.js";
 import { type Addition, additionsIn, recordAddition } from "./outlets.js";
 import { after, fail, locating, write } from "./render.js";
 import { sectionScope } from "./scope.js";
@@ -37,8 +32,8 @@ export type Saved = {
 	html: string;
 	additions: Addition[];
 	islands: SavedIsland[];
-	/** Offset of the script Kiln inserted, if this section supplied it. */
-	islandScript: number | null;
+	/** Whether this section supplied the page's island script. */
+	islandScript: boolean;
 	/** The section's tags, which a section around it gets when it uses this copy. */
 	tags: string[];
 };
@@ -79,11 +74,7 @@ export const unpackSaved = (value: string): Saved | null => {
 		typeof html !== "string" ||
 		!Array.isArray(add) ||
 		!Array.isArray(isl) ||
-		(scr !== null &&
-			(typeof scr !== "number" ||
-				!Number.isInteger(scr) ||
-				scr < 0 ||
-				!html.startsWith(ISLAND_SCRIPT, scr))) ||
+		typeof scr !== "boolean" ||
 		!Array.isArray(tag) ||
 		tag.some((item) => typeof item !== "string")
 	) {
@@ -158,21 +149,13 @@ const replay = (
 	const emit = (front: boolean) => {
 		checkAbort(run, span);
 		const islands = state.islands;
-		let html = saved.html;
 		if (islands?.mode === "defer" && saved.islands.length > 0) {
-			const offset = saved.islandScript;
-			if (offset !== null && state.islandScript) {
-				html =
-					html.slice(0, offset) + html.slice(offset + ISLAND_SCRIPT.length);
-			} else if (islands.script && !state.islandScript && isRoot(state, out)) {
-				state.islandScript = { out, offset: out.s.length + (offset ?? 0) };
-				if (offset === null) write(run, out, ISLAND_SCRIPT, span);
-			}
+			if (saved.islandScript) state.islandScript = true;
 			for (const island of saved.islands) {
 				recordIsland(run, span, islands, island.template, island.props);
 			}
 		}
-		write(run, out, html, span);
+		write(run, out, saved.html, span);
 		for (const addition of saved.additions)
 			recordAddition(run, span, addition, front);
 	};
@@ -208,6 +191,7 @@ const fresh = (
 		pendingCopies: null,
 		noStore: false,
 	};
+	const hadScript = state.islandScript;
 	const capture = startCapture(run, section);
 	const part = store ? branchOutput(out) : out;
 	if (store) state.stream?.enter(out, part);
@@ -216,8 +200,6 @@ const fresh = (
 		if (!store) return null;
 		state.stream?.leave(part);
 		checkAbort(run, span);
-		const script = state.islandScript;
-		const islandScript = script?.out === part ? script.offset : null;
 		joinOutput(run, out, part, span);
 		if (section.noStore) return null;
 		const manifest =
@@ -228,7 +210,7 @@ const fresh = (
 			islands: manifest
 				? section.deferred.flatMap((id) => manifest[id] ?? [])
 				: [],
-			islandScript,
+			islandScript: !hadScript && state.islandScript,
 			tags: [...section.tags].sort(),
 		};
 		const result = locating(
