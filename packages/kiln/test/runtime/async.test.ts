@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { describe, expect, test } from "vite-plus/test";
 import {
 	deferIslands,
@@ -523,6 +524,28 @@ describe("running at the same time with layouts", () => {
 });
 
 describe("running at the same time with outlets", () => {
+	test("loop output, additions and once follow page order however calls finish", async () => {
+		const template =
+			'{% outlet "first" %}|{% outlet "head" %}|{% for n in items %}{% set v = load(n) %}' +
+			'{% add to "head" %}[{{ v }}]{% endadd %}{{ v }};' +
+			'{% add to "first" once %}{{ v }}{% endadd %}{% endfor %}';
+		const values = fc.uniqueArray(fc.nat(99), { minLength: 2, maxLength: 12 });
+
+		await fc.assert(
+			fc.property(values, fc.scheduler(), async (items, scheduler) => {
+				const load = scheduler.scheduleFunction(async (n: number) => n);
+				const result = render(template, {
+					context: { items },
+					functions: { load },
+				});
+				const head = items.map((n) => `[${n}]`).join("");
+				expect(await scheduler.waitFor(result)).toBe(
+					`${items[0]}|${head}|${items.join(";")};`,
+				);
+			}),
+		);
+	});
+
 	test("outlets get content in the page's order", async () => {
 		const template =
 			'{% outlet "head" %}|{% for n in [30, 1, 15] %}{% set v = later(n, n) %}{% add to "head" %}[{{ v }}]{% endadd %}{% endfor %}';
