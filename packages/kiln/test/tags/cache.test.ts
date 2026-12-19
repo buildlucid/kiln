@@ -180,6 +180,70 @@ describe("cache", () => {
 		expect(await render(template, { cache, context: { n: 2 } })).toBe("1");
 	});
 
+	test("shares concurrent reads and writes and replays each addition in order", async () => {
+		const { cache, saved } = recording();
+		const get = vi.fn(async (entry: Parameters<KilnCache["get"]>[0]) =>
+			cache.get(entry),
+		);
+		const set = vi.fn(async (entry: Parameters<KilnCache["set"]>[0]) =>
+			cache.set(entry),
+		);
+		const badge = vi.fn(async (id: number) => id);
+		const template =
+			'{% outlet "head" %}|{% for id in [1,2,1,2] %}{% cache id %}{% add to "head" %}{{ id }}{% endadd %}{{ badge(id) }}{% endcache %}{% endfor %}';
+		const options = { cache: { get, set }, functions: { badge } };
+		expect(await render(template, options)).toBe("1212|1212");
+		expect(saved.size).toBe(2);
+		expect(get).toHaveBeenCalledTimes(2);
+		expect(await render(template, options)).toBe("1212|1212");
+		expect(get).toHaveBeenCalledTimes(4);
+		expect(set).toHaveBeenCalledTimes(2);
+		expect(badge).toHaveBeenCalledTimes(2);
+	});
+
+	test("an earlier section never waits for a later one that needs its once additions", async () => {
+		const template =
+			'{% outlet "head" %}{% for id in [1,2] %}{% cache key(id) %}{% add to "head" once %}ok{% endadd %}x{% endcache %}{% endfor %}';
+		expect(
+			await render(template, {
+				cache: memoryCache(),
+				functions: {
+					key: (id: number) => (id === 1 ? Promise.resolve("k") : "k"),
+				},
+			}),
+		).toBe("okxx");
+	});
+
+	test.each(["lookup", "body"])(
+		"an abort during the %s prevents a later write",
+		async (stage) => {
+			const controller = new AbortController();
+			const started = Promise.withResolvers<void>();
+			const pending = Promise.withResolvers<null>();
+			const wait = () => {
+				started.resolve();
+				return pending.promise;
+			};
+			const set = vi.fn();
+			const result = render(
+				stage === "lookup"
+					? '{% cache "k" %}text{% endcache %}'
+					: '{% cache "k" %}{{ wait() }}{% endcache %}',
+				{
+					cache: { get: stage === "lookup" ? wait : () => null, set },
+					functions: { wait },
+					signal: controller.signal,
+				},
+			);
+			await started.promise;
+			controller.abort();
+			await expect(result).rejects.toMatchObject({ code: "aborted" });
+			pending.resolve(null);
+			await settle();
+			expect(set).not.toHaveBeenCalled();
+		},
+	);
+
 	test("a failing time leaves no unhandled rejection from its key", async () => {
 		const functions = {
 			key: () => Promise.reject(new Error("key")),
@@ -487,6 +551,20 @@ describe("noStore", () => {
 		expect(await run("first")).toBe("first/first");
 		expect(await run("second")).toBe("second/first");
 		expect(saved.size).toBe(1);
+	});
+
+	test("concurrent sections with the same key keep private results separate", async () => {
+		const set = vi.fn();
+		expect(
+			await render(
+				'{% for value in ["A", "B", "C"] %}{% cache "k" %}{{ privateValue(value) }}{% endcache %}{% endfor %}',
+				{
+					cache: { get: async () => null, set },
+					functions: { privateValue },
+				},
+			),
+		).toBe("ABC");
+		expect(set).not.toHaveBeenCalled();
 	});
 
 	test("a sibling never saves an earlier private once addition", async () => {

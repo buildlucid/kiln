@@ -368,6 +368,25 @@ describe("island", () => {
 		);
 	});
 
+	test("a saved island leaves its script out when another island supplied it first", async () => {
+		const cache = memoryCache();
+		const island =
+			'{% island "components/stock" with { id: 1 } %}{% endisland %}';
+		const template = `{% if first %}${island}{% endif %}{% cache "outer" %}<nav>{% cache "inner" %}${island}{% endcache %}</nav>{% endcache %}`;
+		const run = (first: boolean) =>
+			render(template, {
+				templates,
+				cache,
+				islands: deferIslands({ url: "/i/" }),
+				context: { first },
+			});
+		const single = await run(false);
+		const both = await run(true);
+		expect(both.split(script)).toHaveLength(2);
+		expect(both.endsWith(single.replace(script, ""))).toBe(true);
+		expect(await run(false)).toBe(single);
+	});
+
 	test("a reused section adds the script when another island wrote it first", async () => {
 		const cache = memoryCache();
 		const island =

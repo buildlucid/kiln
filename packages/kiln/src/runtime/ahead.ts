@@ -1,6 +1,6 @@
 import type { Effects } from "../compiler/effects.js";
 import type { Span } from "../source.js";
-import { type Addition, moveOutlets } from "./outlets.js";
+import { type Addition, moveMarks } from "./outlets.js";
 import { write } from "./render.js";
 import { ownerOf } from "./scope.js";
 import {
@@ -41,6 +41,20 @@ const NOTHING = (): void => {};
 export const mayRunAhead = (state: RenderState): boolean =>
 	state.ahead < MAX_AHEAD;
 
+/** Creates a buffer that counts towards the output limit of the buffer it will join. */
+export const branchOutput = (out: Out): Out => ({
+	s: "",
+	ahead: out.ahead ?? { base: out, size: 0 },
+});
+
+/** Joins a buffer to its parent without counting its output twice. */
+export const joinOutput = (run: Run, out: Out, part: Out, span: Span): void => {
+	if (part.ahead) part.ahead.size -= part.s.length;
+	const offset = out.s.length;
+	write(run, out, part.s, span);
+	moveMarks(run.state, part, out, offset);
+};
+
 /** Puts a capture that ran ahead in its place in the log, once the part before it is done. */
 const link = (log: (Addition | Capture)[], capture: Capture): void => {
 	log.push(capture);
@@ -68,7 +82,7 @@ export const runAhead = (
 		previous: outer?.behind ?? null,
 	});
 	capture.linked = false;
-	const ahead: Out = { s: "", ahead: out.ahead ?? { base: out, size: 0 } };
+	const ahead = branchOutput(out);
 	return new Promise<void>((resolve, reject) => {
 		let left = 2;
 		let failure: { error: unknown } | null = null;
@@ -77,10 +91,7 @@ export const runAhead = (
 			state.ahead--;
 			if (failure !== null) return reject(failure.error);
 			try {
-				(ahead.ahead as NonNullable<Out["ahead"]>).size -= ahead.s.length;
-				const offset = out.s.length;
-				write(run, out, ahead.s, span);
-				moveOutlets(state, ahead, out, offset);
+				joinOutput(run, out, ahead, span);
 				resolve();
 			} catch (error) {
 				reject(error);
@@ -308,12 +319,7 @@ export const passesFrom = (
 		state.ahead -= segments.length;
 		if (failure !== null) return reject(failure.error);
 		try {
-			for (const segment of segments) {
-				group.size -= segment.s.length;
-				const offset = out.s.length;
-				write(run, out, segment.s, span);
-				moveOutlets(state, segment, out, offset);
-			}
+			for (const segment of segments) joinOutput(run, out, segment, span);
 			resolve();
 		} catch (error) {
 			reject(error);

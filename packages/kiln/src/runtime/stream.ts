@@ -10,6 +10,9 @@ import type { Out, RenderState } from "./types.js";
 export class RenderStream {
 	#timer: ReturnType<typeof setTimeout> | null = null;
 
+	/** Open cache buffers writing directly to the page, outermost first. */
+	readonly #sections: Out[] = [];
+
 	constructor(
 		readonly state: RenderState,
 		readonly root: Out,
@@ -25,9 +28,21 @@ export class RenderStream {
 		}, 0);
 	}
 
+	/** Include an unfinished section in the next send unless it is running ahead or in a capture. */
+	enter(parent: Out, section: Out): void {
+		if ((this.#sections.at(-1) ?? this.root) === parent)
+			this.#sections.push(section);
+	}
+
+	leave(section: Out): void {
+		if (this.#sections.at(-1) === section) this.#sections.pop();
+	}
+
 	/** Sends the output that is final so far. */
 	flush(): void {
-		const text = takeOutput(this.state, this.root.s);
+		let output = this.root.s;
+		for (const section of this.#sections) output += section.s;
+		const text = takeOutput(this.state, output);
 		if (text !== "") this.send(text);
 	}
 

@@ -142,6 +142,22 @@ describe("renderStream", () => {
 		expect(await next(reader)).toBe("<p>fresh</p>");
 	});
 
+	test("sends the ready part of nested cache misses while their bodies wait", async () => {
+		const { slow, resolve } = waiting();
+		const stream = await renderStream(
+			'a{% cache "one" %}b{% cache "two" %}c{{ slow() }}e{% endcache %}f{% endcache %}g',
+			{
+				cache: { get: () => null, set: () => {} },
+				functions: { slow },
+			},
+		);
+		const reader = stream.getReader();
+		expect(await next(reader)).toBe("abc");
+		resolve("d");
+		expect(await next(reader)).toBe("defg");
+		expect(await next(reader)).toBeNull();
+	});
+
 	test("counts the whole page against maxOutputLength", async () => {
 		const failing = renderStream(
 			'{% add to "a" %}0123456789{% endadd %}{% outlet "a" %}',

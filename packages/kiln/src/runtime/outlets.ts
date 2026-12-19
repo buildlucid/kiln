@@ -159,13 +159,18 @@ const contentFor = (state: RenderState, name: string): string => {
 	return content;
 };
 
-/** Moves the outlets reached in `from`, output that ran ahead, into `to`, which it joined at `offset`. */
-export const moveOutlets = (
+/** Moves the outlets and script in a buffer into the output it joined at `offset`. */
+export const moveMarks = (
 	state: RenderState,
 	from: Out,
 	to: Out,
 	offset: number,
 ): void => {
+	const script = state.islandScript;
+	if (script?.out === from) {
+		script.out = to;
+		script.offset += offset;
+	}
 	if (state.outlets === null) return;
 	for (const mark of state.outlets.values()) {
 		if (mark.out !== from) continue;

@@ -247,5 +247,7 @@ await writeFile("build/kiln-island.js", islandScript);
 
 	<h2>Islands in cached sections</h2>
 
+	<p>If a saved section holds the first island on the page, Kiln supplies the script there. If an earlier island already supplied it, the saved section leaves it out.</p>
+
 	<p>A <a href="/docs/tags/cache/"><code>cache</code></a> section can hold islands. A saved copy remembers its deferred islands, so reusing it in a later render still adds them to the manifest. Copies rendered in place and copies with deferred islands are saved separately, and so are copies made with different <code>deferIslands</code> options. Streamed islands render in place inside a cached section.</p>
 {% endblock %}

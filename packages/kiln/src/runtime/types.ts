@@ -3,6 +3,7 @@ import type { Diagnostic, KilnSyntaxError } from "../errors.js";
 import type { EscapeStrategy, TemplateNode } from "../parser/ast.js";
 import type { Source, Span } from "../source.js";
 import type { Sequence } from "./ahead.js";
+import type { PendingCopies } from "./cache.js";
 import type { IslandMode } from "./islands.js";
 import {
 	type Addition,
@@ -296,8 +297,10 @@ export class RenderState {
 	islands: IslandMode | null = null;
 	/** The HTML of each streamed island, filling `<kiln-island stream="n">` at index n - 1, for `renderStream` to send. */
 	streamed: Promise<string>[] | null = null;
-	/** Whether the `<kiln-island>` script is in the render's output yet. */
-	islandScript = false;
+	/** Where the page supplied the island script, so saved sections can omit it on a later page. */
+	islandScript: { out: Out; offset: number } | null = null;
+	/** Concurrent cache operations at the page level. Nested sections track their own. */
+	pendingCopies: PendingCopies | null = null;
 	/**
 	 * For a streamed island's state, the page's state, which lends it steps a lease at a time. Null otherwise. See
 	 * `moreSteps`.
@@ -334,6 +337,7 @@ export type Section = {
 	readonly deferred: string[];
 	readonly tags: Set<string>;
 	once: Set<string> | null;
+	pendingCopies: PendingCopies | null;
 	noStore: boolean;
 };
 

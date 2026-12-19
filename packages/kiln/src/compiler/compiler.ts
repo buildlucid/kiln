@@ -27,7 +27,7 @@ import {
 	runSequence,
 	type Sequence,
 } from "../runtime/ahead.js";
-import { packSaved, unpackSaved } from "../runtime/cache.js";
+import { renderSection } from "../runtime/cache.js";
 import { escapeHtml, escapeWith } from "../runtime/escape.js";
 import {
 	ISLAND_CLOSING,
@@ -45,12 +45,7 @@ import {
 	operatorFunction,
 	rangeOperator,
 } from "../runtime/operators.js";
-import {
-	additionsIn,
-	checkLate,
-	closeOutlets,
-	recordAddition,
-} from "../runtime/outlets.js";
+import { checkLate, closeOutlets, recordAddition } from "../runtime/outlets.js";
 import {
 	after,
 	all,
@@ -76,7 +71,6 @@ import {
 	lookup,
 	ownerOf,
 	sectionCopy,
-	sectionScope,
 	variableNames,
 } from "../runtime/scope.js";
 import {
@@ -131,7 +125,6 @@ export const SHORT: unique symbol = Symbol("kiln.short");
 const CAPTURED: unique symbol = Symbol("kiln.captured");
 
 const NOOP: Stmt = () => {};
-const NOTHING = (): void => {};
 
 /** JavaScript engines overflow the stack well before 100,000 arguments, so spreads into calls stop here. */
 const MAX_ARGUMENTS = 10_000;
@@ -1700,7 +1693,12 @@ class Compiler {
 			if (islands.script && !state.islandScript) {
 				opening = ISLAND_SCRIPT + opening;
 				// A capture may never be output, so an island in one brings its own script.
-				if (isRoot(state, out)) state.islandScript = true;
+				if (isRoot(state, out)) {
+					state.islandScript = {
+						out,
+						offset: out.s.length + (indent?.length ?? 0),
+					};
+				}
 			}
 			write(
 				run,
@@ -1929,15 +1927,20 @@ class Compiler {
 		};
 		// The template, the section's content, locale and time zone are part of every key, since the output depends on
 		// them. So is how islands render, when they are deferred. Streamed islands render in place inside the section.
-		const fullKey = (run: Run, value: unknown) => {
+		const fullKey = (run: Run, out: Out, value: unknown) => {
 			const parts = Array.isArray(value)
 				? value.map((item) => part(run, item))
 				: [part(run, value)];
 			const { locale, timeZone, islands } = run.state;
 			const key = `${JSON.stringify(run.state.env.cacheNamespace)}|${templateName}|${locale}|${timeZone}|${JSON.stringify(parts)}`;
-			return islands?.mode === "defer"
-				? `${key}|islands|${JSON.stringify([islands.url, islands.script, islands.query])}`
-				: key;
+			if (islands?.mode !== "defer") return key;
+			// Captured markup may never reach the page. Its islands only need their own script
+			// when the page hasn't supplied one yet.
+			const capture =
+				islands.script && !isRoot(run.state, out)
+					? Boolean(run.state.islandScript)
+					: null;
+			return `${key}|islands|${JSON.stringify([islands.url, islands.script, islands.query, capture])}`;
 		};
 		const lifetime = (run: Run, value: unknown) => {
 			if (value === null || value === undefined) return null;
@@ -1959,105 +1962,9 @@ class Compiler {
 			keyValue: unknown,
 			secondsValue: unknown,
 		): void | Promise<void> => {
-			const name = fullKey(run, keyValue);
+			const name = fullKey(run, out, keyValue);
 			const time = lifetime(run, secondsValue);
-			const state = run.state;
-			const store = state.env.cache;
-			// The body sets variables in a section scope, so setting one never changes a variable outside. See `assign`.
-			// It renders in a capture of its own, which keeps what it adds to outlets and the islands it defers.
-			const fresh = (): Capture | Promise<Capture> => {
-				const inner = sectionScope(scope);
-				const capture = startCapture(run, {
-					scope: inner,
-					deferred: [],
-					tags: new Set(),
-					once: null,
-					noStore: false,
-				});
-				return after(body(run.within(capture), inner, out), () => {
-					endCapture(run, capture);
-					return capture;
-				});
-			};
-			if (!store) return after(fresh(), NOTHING);
-			const found = locating(
-				run,
-				span,
-				() => store.get({ key: name, state: state.userState }),
-				"The cache store",
-			);
-			return after(found, (value) => {
-				const saved = typeof value === "string" ? unpackSaved(value) : null;
-				if (saved) {
-					// The sections around this one depend on what it does.
-					const around = run.capture?.section;
-					if (around) for (const tag of saved.tags) around.tags.add(tag);
-					const replay = (front: boolean) => {
-						const islands = state.islands;
-						if (islands?.mode === "defer" && saved.islands.length > 0) {
-							// The copy holds the island script only if it was the first in its render to need it.
-							if (saved.islandScript) {
-								if (isRoot(state, out)) state.islandScript = true;
-							} else if (islands.script && !state.islandScript) {
-								write(run, out, ISLAND_SCRIPT, span);
-								if (isRoot(state, out)) state.islandScript = true;
-							}
-							for (const island of saved.islands) {
-								recordIsland(run, span, islands, island.template, island.props);
-							}
-						}
-						write(run, out, saved.html, span);
-						for (const addition of saved.additions) {
-							recordAddition(run, span, addition, front);
-						}
-					};
-					// A copy that adds a `once` tag not added yet waits for the parts before it, as `add to` does.
-					if (
-						run.capture?.behind &&
-						saved.additions.some(
-							(addition) =>
-								addition.once !== null &&
-								state.once?.has(addition.once) !== true,
-						)
-					) {
-						return atFront(run, () => replay(true));
-					}
-					replay(false);
-					return;
-				}
-				const start = out.s.length;
-				const hadScript = state.islandScript;
-				return after(fresh(), (capture) => {
-					if (capture.section?.noStore) return;
-					const tags = [...(capture.section?.tags ?? [])].sort();
-					const manifest =
-						state.islands?.mode === "defer" ? state.islands.manifest : null;
-					const value = packSaved({
-						html: out.s.slice(start),
-						additions: additionsIn(capture.additions ?? []),
-						islands: manifest
-							? (capture.section?.deferred ?? []).flatMap(
-									(id) => manifest[id] ?? [],
-								)
-							: [],
-						islandScript: !hadScript && state.islandScript,
-						tags,
-					});
-					return locating(
-						run,
-						span,
-						() =>
-							store.set({
-								key: name,
-								value,
-								seconds: time,
-								tags,
-								state: state.userState,
-							}),
-						"The cache store",
-					);
-				});
-			});
+			return renderSection(run, scope, out, span, name, time, body);
 		};
 
 		// Whether a section holds the island script depends on the islands before it in the page, so with deferred
