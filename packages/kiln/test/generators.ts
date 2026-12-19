@@ -49,3 +49,61 @@ export const page = fc
 			"<footer>{{ load(title) }}</footer>",
 		].join("\n"),
 	);
+
+// Favour fragments that take the lexer into an expression, a string or a tag.
+const syntax = fc.constantFrom(
+	..."{{ }} {% %} {# #} {{- -}} {%- -%} #{".split(" "),
+	..."( ) [ ] { } | ?. ?? + => ...".split(" "),
+	..."if else endif for in endfor set props item 1".split(" "),
+	"{% verbatim %}",
+	"{% endverbatim %}",
+	'"',
+	"'",
+	"\\",
+	"\\u{",
+	" ",
+	"\r\n",
+	"\0",
+	"\uFEFF",
+	"\uD800",
+);
+const fragments = fc.string({ unit: syntax, maxLength: 80, size: "medium" });
+
+// An editor may send a partial template or one with a single damaged region.
+const editedPage = page.chain((source) =>
+	fc
+		.tuple(
+			fc.integer({ min: 0, max: source.length }),
+			fc.integer({ min: 1, max: 24 }),
+			fc.constantFrom("truncate", "delete", "insert", "replace"),
+			syntax,
+		)
+		.map(([at, length, edit, token]) => {
+			const before = source.slice(0, at);
+			if (edit === "truncate") return before;
+			const after = source.slice(at + length);
+			if (edit === "delete") return before + after;
+			if (edit === "insert") return before + token + source.slice(at);
+			return before + token + after;
+		}),
+);
+
+// Mix long chains and nested constructs with an unfinished expression.
+const repeated = fc
+	.tuple(
+		fc.constantFrom("x + ", "x ?? ", "f(", '"#{', "{% if x %}", "\\"),
+		fc.integer({ min: 1, max: 300 }),
+		syntax,
+	)
+	.map(([unit, count, tail]) => {
+		const prefix = unit === "\\" ? '{{ "' : unit === "{% if x %}" ? "" : "{{ ";
+		return prefix + unit.repeat(count) + tail;
+	});
+
+export const parserInput = fc.oneof(
+	fc.string({ unit: "binary", maxLength: 500, size: "medium" }),
+	fragments,
+	fragments.map((text) => `{{ ${text} }}`),
+	editedPage,
+	repeated,
+);
