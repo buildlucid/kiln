@@ -73,13 +73,13 @@ export const recordAddition = (
 ): void => {
 	const state = run.state;
 	const ahead = !front && run.capture !== null && run.capture.behind !== null;
-	if (addition.once !== null) {
-		const first = state.once?.get(addition.once);
-		// A repeat adds nothing new, so it is fine after the outlet closed.
-		if (first !== undefined) {
-			const repeat =
-				first === addition.html ? addition : { ...addition, html: first };
-			additionLog(run).push(repeat);
+	const once = addition.once;
+	if (once !== null) {
+		const section = run.capture?.section;
+		if (section) (section.once ??= new Set()).add(once);
+		// The page deduplicates in log order. A section must save its own HTML, never another section's.
+		if (state.once?.has(once)) {
+			additionLog(run).push(addition);
 			return;
 		}
 	}
@@ -89,7 +89,7 @@ export const recordAddition = (
 	}
 	if (ahead) (state.late ??= []).push({ addition, run, span });
 	else if (addition.once !== null) {
-		(state.once ??= new Map()).set(addition.once, addition.html);
+		(state.once ??= new Set()).add(addition.once);
 	}
 	additionLog(run).push(addition);
 };

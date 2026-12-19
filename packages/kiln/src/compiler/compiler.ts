@@ -1900,22 +1900,31 @@ class Compiler {
 
 		const part = (run: Run, value: unknown) => {
 			if (value === null || value === undefined) return null;
-			if (
-				typeof value === "string" ||
-				typeof value === "number" ||
-				typeof value === "boolean"
-			) {
+			if (typeof value === "string" || typeof value === "boolean") {
 				return value;
 			}
-			if (value instanceof Date && !Number.isNaN(value.getTime())) {
-				return value.toISOString();
+			if (typeof value === "number") {
+				if (!Number.isFinite(value)) {
+					throw fail(
+						run,
+						span,
+						"invalid-argument",
+						'"cache" needs finite numbers in its key',
+					);
+				}
+				return Object.is(value, -0) ? ["-0"] : value;
 			}
-			if (value instanceof Markup) return value.value;
+			// Nested lists aren't legal key parts, so these can't clash with a plain value.
+			if (value instanceof Date && !Number.isNaN(value.getTime())) {
+				return ["date", value.toISOString()];
+			}
+			if (value instanceof Markup)
+				return ["markup", value.strategy, value.value];
 			throw fail(
 				run,
 				span,
 				"type-error",
-				`"cache" keys are made of strings, numbers, booleans, dates and null, but got a ${typeName(value)}`,
+				`"cache" keys are made of strings, finite numbers, booleans, dates, markup and null, but got a ${typeName(value)}`,
 			);
 		};
 		// The template, the section's content, locale and time zone are part of every key, since the output depends on
@@ -1962,6 +1971,7 @@ class Compiler {
 					scope: inner,
 					deferred: [],
 					tags: new Set(),
+					once: null,
 					noStore: false,
 				});
 				return after(body(run.within(capture), inner, out), () => {
@@ -2148,8 +2158,7 @@ class Compiler {
 	}
 
 	/**
-	 * `add to`: renders its content and records it for the outlet. A `once` tag that already added doesn't render again,
-	 * but is still recorded, so a cached section saves it.
+	 * A `once` tag runs once per saved section, so each section can stand alone on a later page.
 	 */
 	#add(node: Extract<Statement, { type: "Add" }>): Stmt {
 		const body = this.#body(node.body);
@@ -2160,11 +2169,8 @@ class Compiler {
 			scope: Scope,
 			front: boolean,
 		): void | Promise<void> => {
-			const first = once === null ? undefined : run.state.once?.get(once);
-			if (first !== undefined) {
-				recordAddition(run, span, { outlet, html: first, once }, front);
-				return;
-			}
+			const section = run.state.env.cache && run.capture?.section;
+			if (once !== null && (section ?? run.state).once?.has(once)) return;
 			const capture = emptyOut();
 			return after(body(run, childScope(scope), capture), () =>
 				recordAddition(run, span, { outlet, html: capture.s, once }, front),
@@ -2177,7 +2183,7 @@ class Compiler {
 			if (
 				once !== null &&
 				run.capture?.behind &&
-				run.state.once?.has(once) !== true
+				(run.capture.section ?? run.state).once?.has(once) !== true
 			) {
 				return atFront(run, () => add(run, scope, true));
 			}
@@ -2894,6 +2900,34 @@ class Compiler {
 
 	/** Compiles a call to a built-in or host function, filter or test. `input` is the filtered or tested value. */
 	#callable(
+		entry: CallableEntry,
+		label: string,
+		input: Compiled | null,
+		argNodes: Argument[],
+		span: Span,
+	): Compiled {
+		const compiled = this.#compileCall(entry, label, input, argNodes, span);
+		if (entry.kind !== "host" || !entry.render) return compiled;
+		// Reserve the call's place before its arguments can wait, as for macro calls. Concurrent calls
+		// in the same expression otherwise add to the same outlet in promise settlement order.
+		return {
+			async: true,
+			ev: (run, scope) => {
+				const capture = startCapture(run);
+				const result = compiled.ev(run.within(capture), scope);
+				if (isPromise(result)) {
+					return result.then((value) => {
+						endCapture(run, capture);
+						return value;
+					});
+				}
+				endCapture(run, capture);
+				return result;
+			},
+		};
+	}
+
+	#compileCall(
 		entry: CallableEntry,
 		label: string,
 		input: Compiled | null,

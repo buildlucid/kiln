@@ -5,6 +5,7 @@ import {
 	type KilnCache,
 	memoryCache,
 	memoryLoader,
+	safe,
 	streamIslands,
 	withRender,
 } from "../../src/index.js";
@@ -137,7 +138,33 @@ describe("cache", () => {
 			cache,
 			context: { at: new Date(Date.UTC(2026, 9, 15)) },
 		});
-		expect([...saved.keys()][0]).toMatch(/\|\["2026-10-15T00:00:00\.000Z"\]$/);
+		expect([...saved.keys()][0]).toContain("2026-10-15T00:00:00.000Z");
+	});
+
+	test("keeps typed keys separate from their text and rejects non-finite numbers", async () => {
+		const cache = memoryCache();
+		const template = '{% cache ["a", key] %}{{ value }}{% endcache %}';
+		const date = new Date(0);
+		const keys = [
+			date,
+			date.toISOString(),
+			safe("a"),
+			safe("a", "js"),
+			"a",
+			0,
+			-0,
+			null,
+		];
+		for (const [value, key] of keys.entries()) {
+			expect(await render(template, { cache, context: { key, value } })).toBe(
+				String(value),
+			);
+		}
+		for (const key of [Infinity, -Infinity, NaN]) {
+			expect(await errorCode(template, { cache, context: { key } })).toBe(
+				"invalid-argument",
+			);
+		}
 	});
 
 	test("works with a store that returns promises", async () => {
@@ -233,6 +260,22 @@ describe("cache", () => {
 		expect(
 			await render(template, { cache, templates, context: { n: 2 } }),
 		).toBe(first);
+	});
+
+	test("ignores copies from before sections isolated their once additions", async () => {
+		const old = JSON.stringify({
+			v: 3,
+			html: "old",
+			add: [],
+			isl: [],
+			scr: false,
+			tag: [],
+		});
+		const cache = { get: () => old, set: vi.fn() };
+		expect(await render('{% cache "k" %}fresh{% endcache %}', { cache })).toBe(
+			"fresh",
+		);
+		expect(cache.set).toHaveBeenCalledOnce();
 	});
 
 	test("variables set inside stay inside", async () => {
@@ -446,6 +489,26 @@ describe("noStore", () => {
 		expect(saved.size).toBe(1);
 	});
 
+	test("a sibling never saves an earlier private once addition", async () => {
+		const { cache, saved } = recording();
+		const templates = {
+			card: '{% add to "head" once %}{{ privateValue(value) }}{% endadd %}',
+		};
+		const run = (value: string, first: boolean) =>
+			render(
+				'{% outlet "head" %}{% if first %}{% cache "one" %}{% include "card" with { value } %}{% endcache %}{% endif %}{% cache "two" %}{% include "card" with { value } %}{% endcache %}',
+				{
+					cache,
+					templates,
+					functions: { privateValue },
+					context: { value, first },
+				},
+			);
+		expect(await run("Alice", true)).toBe("Alice");
+		expect(await run("Bob", false)).toBe("Bob");
+		expect(saved.size).toBe(0);
+	});
+
 	test("does nothing outside a cached section", async () => {
 		const cache = memoryCache();
 		const run = (value: string) =>
@@ -478,6 +541,33 @@ describe("cached", () => {
 			await render(template, { functions, templates, cache: memoryCache() }),
 		).toBe("live saved saved live");
 	});
+
+	test.each(["tag", "host"])(
+		"saves a %s once addition from the section's own render",
+		async (kind) => {
+			const cache = memoryCache();
+			const note = withRender((info) => {
+				info.addTo("head", info.cached ? "saved" : "live", { once: "note" });
+				return "";
+			});
+			const card =
+				kind === "tag"
+					? '{% add to "head" once %}{{ where() }}{% endadd %}'
+					: "{{ note() }}";
+			const run = (first: boolean) =>
+				render(
+					'{% outlet "head" %}{% if first %}{% include "card" %}{% endif %}{% cache "two" %}{% include "card" %}{% endcache %}',
+					{
+						cache,
+						templates: { card },
+						functions: { note, where },
+						context: { first },
+					},
+				);
+			expect(await run(true)).toBe("live");
+			expect(await run(false)).toBe("saved");
+		},
+	);
 
 	test("is true in islands that render in place inside a cached section, but not in deferred ones", async () => {
 		const template =

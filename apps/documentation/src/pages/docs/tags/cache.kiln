@@ -20,7 +20,7 @@
 
 	<h2>Keys</h2>
 
-	<p>The key decides when a saved copy is reused, so include everything the output depends on. A key is a string, a number, a boolean, a date or null, or a list of these.</p>
+	<p>The key decides when a saved copy is reused, so include everything the output depends on. A key is a string, a finite number, a boolean, a date, safe markup or null, or a list of these. Dates and their ISO strings have separate keys. Markup has its own key for each escaping strategy, separate from the same text as a plain string.</p>
 
 	<ul>
 		<li>Put a version in the key, such as <code>post.updatedAt</code>. When the post changes, so does the key, and Kiln renders the section again. You never need to clear the cache.</li>
@@ -135,6 +135,8 @@ const message = withRender(async (render) => {
 
 	<p>If the section fails, nothing is saved.</p>
 
+	<p>Each section saves its own <a href="/docs/tags/outlet/#adding-once">once</a> content, even when another part of the page added the same tag first. This keeps private additions out of shared copies. The page still shows only the first addition.</p>
+
 	<h2>Cache stores</h2>
 
 	<p>Pass a store as the <code>cache</code> option. <code>memoryCache</code> keeps copies in memory, which suits a long-running Node server. It holds 1,000 copies by default and drops the oldest first. Its <code>clear</code> method removes copies: <code>clear()</code> removes all of them, and <code>clear({ tags })</code> removes those with any of the <a href="#tags">tags</a>.</p>
@@ -169,6 +171,8 @@ const kiln = createKiln({
 		<li>To clear copies by tag, keep the tags with each copy. A store that can't list its copies, such as Workers KV, can keep a version for each tag instead: save the versions with the copy, change a tag's version to clear it, and have <code>get</code> return null when a saved version is out of date.</li>
 		<li>Both take one object, so Kiln can pass more details later without breaking your store.</li>
 		<li>Either may return a promise. The render only waits when one does.</li>
+		<li>When independent sections ask for the same key at the same time, Kiln can share the pending lookup and save within that render. Each section still renders separately if the first calls <code>noStore()</code>. Separate requests never share pending work.</li>
+		<li>Aborting a render stops Kiln starting another read or write. A store operation that has already started can still finish.</li>
 		<li>If either throws or rejects, the render stops with a <code>host-error</code>. Its <code>cause</code> holds the original error.</li>
 	</ul>
 {% endblock %}

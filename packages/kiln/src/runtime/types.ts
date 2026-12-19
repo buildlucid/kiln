@@ -290,8 +290,8 @@ export class RenderState {
 	stream: RenderStream | null = null;
 	/** Every `add to` that ran outside any capture, and the captures started there, in order. See `Capture`. */
 	additions: (Addition | Capture)[] | null = null;
-	/** The first content of each `once` tag that added. */
-	once: Map<string, string> | null = null;
+	/** Tags already added to the page. Each saved section also tracks its own. */
+	once: Set<string> | null = null;
 	/** Whether `island` tags are deferred or streamed, or null to render them in place. */
 	islands: IslandMode | null = null;
 	/** The HTML of each streamed island, filling `<kiln-island stream="n">` at index n - 1, for `renderStream` to send. */
@@ -333,6 +333,7 @@ export type Section = {
 	readonly scope: Scope;
 	readonly deferred: string[];
 	readonly tags: Set<string>;
+	once: Set<string> | null;
 	noStore: boolean;
 };
 
@@ -392,6 +393,10 @@ export const endCapture = (run: Run, capture: Capture): void => {
 	const section = run.capture?.section;
 	if (section && capture.section && capture.section !== section) {
 		if (capture.section.noStore) section.noStore = true;
+		if (capture.section.once) {
+			for (const key of capture.section.once)
+				(section.once ??= new Set()).add(key);
+		}
 		for (const id of capture.section.deferred) section.deferred.push(id);
 		for (const tag of capture.section.tags) section.tags.add(tag);
 	}

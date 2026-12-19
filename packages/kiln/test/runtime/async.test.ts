@@ -4,6 +4,7 @@ import {
 	islandScript,
 	KilnRenderError,
 	memoryCache,
+	withRender,
 } from "../../src/index.js";
 import {
 	errorCode,
@@ -527,6 +528,20 @@ describe("running at the same time with outlets", () => {
 			'{% outlet "head" %}|{% for n in [30, 1, 15] %}{% set v = later(n, n) %}{% add to "head" %}[{{ v }}]{% endadd %}{% endfor %}';
 		expect(await render(template, { functions: { later } })).toBe(
 			"[30][1][15]|",
+		);
+	});
+
+	test("host additions in one expression keep their order while arguments or calls wait", async () => {
+		const put = withRender(async (info, value: string) => {
+			if (value === "A") await later(null, 10);
+			info.addTo("head", value);
+			info.addTo("head", "[" + value + "]", { once: "first" });
+			return value;
+		});
+		const template =
+			'{% outlet "head" %}|{{ put("A") ~ put(later("B", 5)) ~ put("C") }}';
+		expect(await render(template, { functions: { put, later } })).toBe(
+			"A[A]BC|ABC",
 		);
 	});
 

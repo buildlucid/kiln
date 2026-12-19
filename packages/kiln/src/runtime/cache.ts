@@ -9,7 +9,7 @@ import { isPlainObject } from "./values.js";
  * again and the copy is replaced.
  */
 
-const VERSION = 3;
+const VERSION = 4;
 
 /** A deferred island a saved copy holds. Its locale and time zone are the render's, which the copy's key includes. */
 type SavedIsland = Pick<IslandEntry, "template" | "props">;

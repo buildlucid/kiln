@@ -48,6 +48,8 @@
 
 	<p><code>once</code> adds the content only the first time that tag runs in a render, in the order of the page. A component used many times on a page adds its styles once.</p>
 
+	<p>When Kiln builds a <a href="/docs/tags/cache/">cached section</a>, it works out the tag's content once for that section too. This lets the saved section supply its own content on a page where the component appears nowhere else.</p>
+
 	{% apply highlight("kiln") %}
 		{% verbatim %}
 {% add to "head" once %}
@@ -72,6 +74,8 @@ const datePicker = withRender((render) => {
 	{% endapply %}
 
 	<p>A <code>once</code> key is yours to choose. Keys from your code and <code>add to once</code> tags never clash.</p>
+
+	<p>When several functions in one expression call <code>addTo</code>, their additions follow the order of the calls in the template, even if their promises finish in a different order.</p>
 
 	<h2>Rules</h2>
 
