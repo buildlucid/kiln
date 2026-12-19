@@ -43,7 +43,6 @@ import {
 	Kept,
 	keyName,
 	listOf,
-	mapContents,
 	markupText,
 	type Pieces,
 	readProperty,
@@ -1047,7 +1046,9 @@ export const builtinFilters: Record<string, BuiltinEntry> = {
 		}
 		if (value instanceof Map) {
 			consume(run, value.size);
-			return mapContents(value).keys.length;
+			let count = value.size;
+			for (const key of BLOCKED_NAMES) if (value.has(key)) count--;
+			return count;
 		}
 		if (typeof value === "object" && Symbol.iterator in value) {
 			return entriesOf(run, value, "length").values.length;

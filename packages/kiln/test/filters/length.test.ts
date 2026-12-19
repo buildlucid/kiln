@@ -43,6 +43,8 @@ describe("hashes", () => {
 	test("counts the keys a loop would see", async () => {
 		const map = new Map<unknown, unknown>([
 			["__proto__", 1],
+			["prototype", 2],
+			["constructor", 3],
 			[1, "x"],
 			["a", 2],
 		]);

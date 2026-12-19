@@ -30,7 +30,11 @@ describe("maps", () => {
 		expect(
 			await render("{{ blocked is empty }}|{{ numbered is empty }}", {
 				context: {
-					blocked: new Map([["__proto__", 1]]),
+					blocked: new Map([
+						["__proto__", 1],
+						["prototype", 2],
+						["constructor", 3],
+					]),
 					numbered: new Map([[1, "x"]]),
 				},
 			}),

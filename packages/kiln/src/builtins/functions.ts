@@ -18,7 +18,6 @@ import {
 	integerArgument,
 	keyName,
 	listOf,
-	mapContents,
 	toDate,
 	toPlainData,
 } from "./helpers.js";
@@ -186,12 +185,7 @@ export const builtinFunctions: Record<string, BuiltinEntry> = {
 
 export const builtinTests: Record<string, BuiltinEntry> = {
 	null: define((_run, value) => value === null || value === undefined),
-	// A `Map` is empty when a loop would see no entries in it.
-	empty: define((_run, value) =>
-		value instanceof Map
-			? mapContents(value).keys.length === 0
-			: isEmpty(value),
-	),
+	empty: define((_run, value) => isEmpty(value)),
 	even: define(
 		(_run, value) =>
 			typeof value === "number" && Number.isInteger(value) && value % 2 === 0,
