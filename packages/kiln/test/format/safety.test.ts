@@ -1,10 +1,29 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import * as fc from "fast-check";
 import { describe, expect, test } from "vite-plus/test";
 import { format } from "../../src/format.js";
 import { KilnSyntaxError } from "../../src/index.js";
+import { page } from "../generators.js";
+import { precompiling } from "../helpers.js";
 
 describe("format: safety", () => {
+	test.skipIf(precompiling)(
+		"a second format leaves a generated page unchanged",
+		async () => {
+			const indentation = fc.record({
+				useTabs: fc.boolean(),
+				tabWidth: fc.integer({ min: 1, max: 8 }),
+			});
+			await fc.assert(
+				fc.property(page, indentation, (source, options) => {
+					const once = format(source, options);
+					expect(format(once, options)).toBe(once);
+				}),
+			);
+		},
+	);
+
 	test("throws KilnSyntaxError for a template with syntax errors", () => {
 		expect(() => format("{% if %}")).toThrow(KilnSyntaxError);
 		expect(() => format("{{ a|nope( }}")).toThrow(KilnSyntaxError);

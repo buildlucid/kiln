@@ -1,6 +1,15 @@
+import * as fc from "fast-check";
 import { describe, expect, test } from "vite-plus/test";
 import { createKiln, KilnRenderError, type Loader } from "../../src/index.js";
-import { lines, readParts, render, renderStream, settle } from "../helpers.js";
+import { page, pageData } from "../generators.js";
+import {
+	environment,
+	lines,
+	readParts,
+	render,
+	renderStream,
+	settle,
+} from "../helpers.js";
 
 /** A host function that waits until the test calls `resolve`. */
 const waiting = () => {
@@ -17,6 +26,21 @@ const next = async (
 };
 
 describe("renderStream", () => {
+	test("the parts of generated pages join up to the same HTML as render", async () => {
+		await fc.assert(
+			fc.property(page, pageData, async (template, context) => {
+				const kiln = await environment(template, {
+					functions: { load: async (text: string) => text },
+				});
+				const parts = await readParts(
+					await kiln.renderStream("index", context),
+				);
+				expect(parts.join("")).toBe(await kiln.render("index", context));
+			}),
+			{ numRuns: 50 },
+		);
+	});
+
 	test("sends the same HTML as render", async () => {
 		const template = lines(
 			"<head>",

@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { describe, expect, test } from "vite-plus/test";
 import {
 	createKiln,
@@ -5,7 +6,8 @@ import {
 	type KilnOptions,
 	memoryLoader,
 } from "../../src/index.js";
-import { loadModule } from "../helpers.js";
+import { page, pageData } from "../generators.js";
+import { loadModule, precompiling } from "../helpers.js";
 
 /** Renders `source` from source and precompiled, with the same options. */
 const renderBoth = async (
@@ -32,6 +34,18 @@ const renderBoth = async (
 };
 
 describe("precompile", () => {
+	test.skipIf(precompiling)("matches source for generated pages", async () => {
+		await fc.assert(
+			fc.property(page, pageData, async (source, context) => {
+				const result = await renderBoth(source, context, {
+					functions: { load: async (text: string) => text },
+				});
+				expect(result.precompiled).toBe(result.source);
+			}),
+			{ numRuns: 50 },
+		);
+	});
+
 	test("renders the same as the template's source", async () => {
 		const template =
 			"{% for item in items %}{{ loop.index }}. {{ item.name|upper }}{% if not loop.last %}, {% endif %}{% else %}None{% endfor %}";
