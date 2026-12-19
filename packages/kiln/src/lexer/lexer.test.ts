@@ -1,7 +1,49 @@
+import * as fc from "fast-check";
 import { describe, expect, test } from "vite-plus/test";
 import { lex, scanParts } from "./lexer.js";
 
 describe("lexer", () => {
+	test("tokens stay in order through broken strings and delimiters", async () => {
+		const piece = fc.constantFrom(
+			"{{",
+			"}}",
+			"{%",
+			"%}",
+			"{#",
+			"#}",
+			"#{",
+			"}",
+			"a",
+			"1",
+			"'",
+			'"',
+			"\\",
+			"\\u{",
+			"\n",
+			" ",
+			"-",
+			"🌍",
+		);
+		await fc.assert(
+			fc.property(fc.string({ unit: piece, maxLength: 80 }), (text) => {
+				const source = '{{ "' + text;
+				const { tokens } = lex(source);
+				let end = 0;
+				for (const token of tokens) {
+					if (token.start < end || token.end < token.start)
+						throw new Error(`Overlapping or reversed token at ${token.start}`);
+					end = token.end;
+				}
+				expect(tokens.at(-1)).toMatchObject({
+					type: "eof",
+					start: source.length,
+					end: source.length,
+				});
+			}),
+			{ numRuns: 1000 },
+		);
+	});
+
 	test("tokens carry offsets", () => {
 		const { tokens, problems } = lex('a{{ x.y|f("s") }}');
 		expect(problems).toEqual([]);

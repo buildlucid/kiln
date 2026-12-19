@@ -602,7 +602,7 @@ class Lexer {
 		const start = this.#pos;
 		const quote = text[start];
 		let value = "";
-		let segmentStart = start;
+		let segmentStart = start + 1;
 		let interpolated = false;
 		this.#pos++;
 

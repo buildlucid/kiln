@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
+import { parse } from "../../src/syntax.js";
 import { errorCode, errorCodes, render, renderError } from "../helpers.js";
 
 describe("strings", () => {
@@ -23,6 +24,22 @@ describe("strings", () => {
 });
 
 describe("interpolation", () => {
+	test("only the whole string includes the quotes in its source range", () => {
+		const { ast } = parse('{{ "a#{ b }c" }}', { isTest: () => false });
+		expect(ast.body[0]).toMatchObject({
+			type: "Output",
+			expression: {
+				type: "Interpolation",
+				span: { start: 3, end: 13 },
+				parts: [
+					{ span: { start: 4, end: 5 } },
+					{ span: { start: 8, end: 9 } },
+					{ span: { start: 11, end: 12 } },
+				],
+			},
+		});
+	});
+
 	test("inserts expressions into double-quoted strings", async () => {
 		const template =
 			'{{ "Hello #{ name|upper }, you have #{ count + 1 } messages" }}';

@@ -114,6 +114,10 @@ analysis.calls;
 		{% endverbatim %}
 	{% endapply %}
 
+	<h2>Parsing templates</h2>
+
+	<p>For editor tools, <code>parse</code> from <code>@lucidkiln/core/syntax</code> returns a syntax tree and a list of problems. Pass an <code>isTest</code> function so the parser can recognise test names. A node's <code>span</code> gives its start and end offsets. An interpolated string includes its quotes, while the text parts inside it exclude the quotes.</p>
+
 	<h2>Reading the markup</h2>
 
 	<p><code>templateText</code> returns a template's source with every tag, output and comment, and the content of <code>verbatim</code>, replaced by spaces. Line breaks stay, so every offset, line and column still points at the same place. Hand it to HTML tools, such as a validator or an HTML language service, so they see only the markup you wrote.</p>
