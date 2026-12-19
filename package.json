@@ -6,6 +6,7 @@
 		"build": "vp run -r build",
 		"bench": "vp run @lucidkiln/benchmarks#bench",
 		"test": "vp test run",
+		"fuzz": "npm run build --workspace @lucidkiln/core && node packages/kiln/test/fuzz.mjs",
 		"test:watch": "vp test watch",
 		"format": "vp fmt --check",
 		"format:fix": "vp fmt",
