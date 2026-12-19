@@ -126,7 +126,7 @@ describe("TypeScript types", () => {
 	};
 
 	beforeAll(async () => {
-		dir = await createTestProject(7);
+		dir = await createTestProject();
 		project = await openProject(join(dir, "kiln.json"), dir, (message) => {
 			throw new Error(message);
 		});
@@ -270,7 +270,7 @@ describe("host components", () => {
 	});
 
 	beforeAll(async () => {
-		dir = await createTestProject(7);
+		dir = await createTestProject();
 		await writeFile(
 			join(dir, "kiln.json"),
 			JSON.stringify({

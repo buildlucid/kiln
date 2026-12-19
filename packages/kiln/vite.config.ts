@@ -15,7 +15,6 @@ export default defineConfig({
 		shims: false,
 		sourcemap: true,
 		clean: true,
-		metafile: true,
 		deps: {
 			// Only the Node entry and the CLI import these, and Node provides them.
 			neverBundle: [/^node:/],

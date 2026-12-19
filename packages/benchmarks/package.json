@@ -9,22 +9,22 @@
 	},
 	"devDependencies": {
 		"@lucidkiln/core": "*",
-		"@types/node": "^24.19.2",
-		"ejs": "6.0.1",
-		"eta": "4.6.0",
+		"@types/node": "^24.19.5",
+		"ejs": "7.0.2",
+		"eta": "4.6.1",
 		"handlebars": "4.7.10",
-		"liquidjs": "10.29.0",
+		"liquidjs": "10.31.0",
 		"nunjucks": "3.2.4",
-		"@types/nunjucks": "3.2.6",
+		"@types/nunjucks": "3.2.7",
 		"pug": "3.0.4",
 		"@types/pug": "2.0.10",
-		"tinybench": "6.2.0",
+		"tinybench": "6.2.5",
 		"twing": "7.3.1",
-		"typescript": "^7.0.2",
-		"vite-plus": "1.2.0"
+		"typescript": "^7.1.2",
+		"vite-plus": "1.11.1"
 	},
 	"volta": {
-		"node": "24.22.0"
+		"node": "24.24.0"
 	},
 	"engines": {
 		"node": "^24.0.0 || ^26.0.0"

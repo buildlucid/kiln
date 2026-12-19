@@ -1,5 +1,7 @@
 import { basename, dirname } from "node:path";
-import type * as Sync from "typescript/unstable/sync";
+import type * as Sync70 from "typescript-7-0/unstable/sync";
+import type { createFileSystemLayer } from "typescript/fs";
+import type * as Sync from "typescript/sync";
 import {
 	entriesWith,
 	lineAndCharacter,
@@ -12,9 +14,11 @@ import {
 /** `TypeFormatFlags.NoTruncation`, so long types are written in full. */
 const NO_TRUNCATION = 1;
 
-/** A project checked by TypeScript 7's API, which runs the native compiler in its own process. */
-export const openTypeScript7 = (
-	sync: Pick<typeof Sync, "API" | "SymbolFlags">,
+type Changes = { created?: string[]; changed: string[]; deleted?: string[] };
+
+/** TypeScript 7.0 reads the virtual file through filesystem callbacks. */
+export const openTypeScript70 = (
+	sync: Pick<typeof Sync70, "API" | "SymbolFlags">,
 	configPath: string,
 ): TypeScriptProject => {
 	let virtual = "";
@@ -32,18 +36,79 @@ export const openTypeScript7 = (
 	});
 	virtual = virtualPath(configPath, api.parseConfigFile(configPath).fileNames);
 	let snapshot = api.updateSnapshot({ openProjects: [configPath] });
-	const update = (changes: Parameters<typeof api.updateSnapshot>[0]) => {
-		snapshot.dispose();
-		snapshot = api.updateSnapshot(changes);
-	};
+	return queries({
+		virtual,
+		optionalFlag: sync.SymbolFlags.Optional,
+		current: () => snapshot.getProject(configPath),
+		update(source, fileChanges) {
+			text = source;
+			snapshot.dispose();
+			snapshot = api.updateSnapshot({ fileChanges });
+		},
+		close() {
+			snapshot.dispose();
+			api.close();
+		},
+	});
+};
 
+/** From 7.1 the virtual file is an overlay on the project's files in each snapshot. */
+export const openTypeScript7 = (
+	sync: Pick<typeof Sync, "API" | "SymbolFlags">,
+	layer: typeof createFileSystemLayer,
+	configPath: string,
+): TypeScriptProject => {
+	const api = new sync.API({ cwd: dirname(configPath) });
+	const virtual = virtualPath(
+		configPath,
+		api.parseConfigFile(configPath).fileNames,
+	);
+	let snapshot = api.createSnapshot({
+		openProjects: [configPath],
+		fileSystem: layer([[virtual, ""]]),
+	});
+	return queries({
+		virtual,
+		optionalFlag: sync.SymbolFlags.Optional,
+		current: () => snapshot.getConfiguredProject(configPath),
+		update(source, fileNotifications) {
+			const previous = snapshot;
+			snapshot = previous.update({
+				ensurePrograms: true,
+				fileNotifications,
+				fileSystem: layer([[virtual, source]]),
+			});
+			previous.dispose();
+		},
+		close() {
+			snapshot.dispose();
+			api.close();
+		},
+	});
+};
+
+const queries = ({
+	virtual,
+	optionalFlag,
+	current,
+	update,
+	close,
+}: {
+	virtual: string;
+	optionalFlag: number;
+	current: () => Sync.Project | Sync70.Project | undefined;
+	update: (source: string, changes: Changes) => void;
+	close: () => void;
+}): TypeScriptProject => {
+	let text = "";
 	return {
 		query(source, use) {
 			if (source !== text) {
+				update(source, { changed: [virtual] });
 				text = source;
-				update({ fileChanges: { changed: [virtual] } });
 			}
-			const project = snapshot.getProject(configPath);
+			// Both versions expose the same checker operations here, but their project classes have private fields.
+			const project = current() as Sync.Project | undefined;
 			if (!project?.program.getSourceFile(virtual)) return null;
 			const { checker } = project;
 			const typeOf = (alias: string) => {
@@ -68,7 +133,7 @@ export const openTypeScript7 = (
 						const memberType = checker.getTypeOfSymbol(symbol);
 						return {
 							name: symbol.name,
-							optional: (symbol.flags & sync.SymbolFlags.Optional) !== 0,
+							optional: (symbol.flags & optionalFlag) !== 0,
 							type: memberType
 								? checker.typeToString(memberType, undefined, NO_TRUNCATION)
 								: "unknown",
@@ -93,17 +158,12 @@ export const openTypeScript7 = (
 				changes
 					.filter((change) => change.kind === kind)
 					.map((change) => change.path);
-			update({
-				fileChanges: {
-					created: paths("created"),
-					changed: paths("changed"),
-					deleted: paths("deleted"),
-				},
+			update(text, {
+				created: paths("created"),
+				changed: paths("changed"),
+				deleted: paths("deleted"),
 			});
 		},
-		close() {
-			snapshot.dispose();
-			api.close();
-		},
+		close,
 	};
 };

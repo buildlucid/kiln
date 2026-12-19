@@ -79,15 +79,15 @@
 	},
 	"devDependencies": {
 		"@lucidkiln/language-server": "*",
-		"@types/node": "^24.19.2",
+		"@types/node": "^24.19.5",
 		"@types/vscode": "~1.91.0",
-		"@vscode/vsce": "4.0.0",
-		"shiki": "^4.5.0",
-		"typescript": "^7.0.2",
-		"vite-plus": "1.2.0",
-		"vscode-languageclient": "10.1.2"
+		"@vscode/vsce": "4.1.1",
+		"shiki": "^4.6.1",
+		"typescript": "^7.1.2",
+		"vite-plus": "1.11.1",
+		"vscode-languageclient": "12.0.0"
 	},
 	"volta": {
-		"node": "24.22.0"
+		"node": "24.24.0"
 	}
 }

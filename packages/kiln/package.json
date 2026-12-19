@@ -50,12 +50,12 @@
 		"cloudflare workers"
 	],
 	"devDependencies": {
-		"@types/node": "^24.19.2",
-		"typescript": "^7.0.2",
-		"vite-plus": "1.2.0"
+		"@types/node": "^24.19.5",
+		"typescript": "^7.1.2",
+		"vite-plus": "1.11.1"
 	},
 	"volta": {
-		"node": "24.22.0"
+		"node": "24.24.0"
 	},
 	"engines": {
 		"node": "^24.0.0 || ^26.0.0"

@@ -61,12 +61,14 @@ const typeOf = (
 		(read) => read.describe("Value"),
 	);
 
-describe.each(Object.keys(TYPESCRIPT_VERSIONS))("TypeScript %s", (version) => {
+const versions = Object.entries(TYPESCRIPT_VERSIONS);
+
+describe.each(versions)("TypeScript %s", (_version, packageName) => {
 	let dir: string;
 	let typescript: TypeScriptProject;
 
 	beforeAll(async () => {
-		dir = await createTestProject(Number(version) as 6 | 7);
+		dir = await createTestProject(packageName);
 		const opened = await openTypeScript(dir, (message) => {
 			throw new Error(message);
 		});

@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { openTypeScript6 } from "./typescript-6.js";
-import { openTypeScript7 } from "./typescript-7.js";
+import { openTypeScript7, openTypeScript70 } from "./typescript-7.js";
 
 /** A place in a TypeScript file. `line` and `character` are zero-based, as in the Language Server Protocol. */
 export type SourceLocation = { path: string; line: number; character: number };
@@ -117,21 +117,31 @@ export const openTypeScript = async (
 	const configPath = findConfig(folder);
 	if (!configPath) return null;
 	const require = createRequire(join(folder, "kiln.json"));
-	let major: number;
+	let version: string;
 	try {
 		const pkg = JSON.parse(
 			readFileSync(require.resolve("typescript/package.json"), "utf8"),
 		) as { version: string };
-		major = Number(pkg.version.split(".")[0]);
+		version = pkg.version;
 	} catch {
 		return null;
 	}
 	try {
-		if (major >= 7) {
+		const major = Number(version.split(".")[0]);
+		if (version.startsWith("7.0.")) {
 			const sync = (await import(
 				pathToFileURL(require.resolve("typescript/unstable/sync")).href
+			)) as Parameters<typeof openTypeScript70>[0];
+			return openTypeScript70(sync, configPath);
+		}
+		if (major >= 7) {
+			const sync = (await import(
+				pathToFileURL(require.resolve("typescript/sync")).href
 			)) as Parameters<typeof openTypeScript7>[0];
-			return openTypeScript7(sync, configPath);
+			const { createFileSystemLayer } = (await import(
+				pathToFileURL(require.resolve("typescript/fs")).href
+			)) as typeof import("typescript/fs");
+			return openTypeScript7(sync, createFileSystemLayer, configPath);
 		}
 		if (major === 6) {
 			return openTypeScript6(

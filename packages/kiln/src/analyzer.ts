@@ -305,13 +305,11 @@ export const analyzeTemplate = (
 							end: source.position(node.span.end),
 						});
 					}
-				} else if (
-					!(
-						callee.type === "Member" &&
-						callee.object.type === "Name" &&
-						importAliases.has(callee.object.name)
-					)
-				) {
+				} else if (!(
+					callee.type === "Member" &&
+					callee.object.type === "Name" &&
+					importAliases.has(callee.object.name)
+				)) {
 					expression(callee);
 				}
 				visitArguments(node.args);

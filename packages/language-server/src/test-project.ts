@@ -8,7 +8,8 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 /** The TypeScript versions tests run against, by the package that provides each. */
 export const TYPESCRIPT_VERSIONS = {
 	6: "typescript-6",
-	7: "typescript",
+	"7.0": "typescript-7-0",
+	"7.1": "typescript",
 } as const;
 
 /** Host code for test projects: typed functions, filters, globals and a prop type, described for the editor. */
@@ -70,7 +71,7 @@ declare module "@lucidkiln/core" {
  * returns its folder. Kiln itself is linked from this repository.
  */
 export const createTestProject = async (
-	version: keyof typeof TYPESCRIPT_VERSIONS,
+	packageName: (typeof TYPESCRIPT_VERSIONS)[keyof typeof TYPESCRIPT_VERSIONS] = "typescript",
 ): Promise<string> => {
 	const dir = await mkdtemp(join(tmpdir(), "kiln-ts-"));
 	await mkdir(join(dir, "src/templates"), { recursive: true });
@@ -80,7 +81,7 @@ export const createTestProject = async (
 		join(dir, "node_modules/@lucidkiln/core"),
 	);
 	await symlink(
-		join(repo, "node_modules", TYPESCRIPT_VERSIONS[version]),
+		join(repo, "node_modules", packageName),
 		join(dir, "node_modules/typescript"),
 	);
 	await writeFile(
