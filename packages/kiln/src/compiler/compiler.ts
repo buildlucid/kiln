@@ -1989,7 +1989,12 @@ class Compiler {
 			keyValue: unknown,
 			secondsValue: unknown,
 		): void | Promise<void> => {
-			const name = fullKey(run, out, keyValue);
+			const name = locating(
+				run,
+				span,
+				() => fullKey(run, out, keyValue),
+				"Reading a cache key",
+			);
 			const time = lifetime(run, secondsValue);
 			return renderSection(run, scope, out, span, name, time, body);
 		};

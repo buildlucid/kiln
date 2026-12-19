@@ -117,17 +117,19 @@ describe("render errors", () => {
 		expect(error.cause).toBe(cause);
 	});
 
-	test("locate a throwing array getter at the loop", async () => {
+	test.each([
+		"{% for v in items %}{{ v }}{% endfor %}",
+		"{% cache items %}item{% endcache %}",
+	])("locate a throwing array getter in %s", async (body) => {
 		const cause = new Error("item failed");
 		const items = Object.defineProperty([], "0", {
 			get() {
 				throw cause;
 			},
 		});
-		const error = await renderError(
-			"line one\n{% for v in items %}{{ v }}{% endfor %}",
-			{ context: { items } },
-		);
+		const error = await renderError(lines("first", body), {
+			context: { items },
+		});
 		expect(error).toMatchObject({ code: "host-error", line: 2, cause });
 	});
 
