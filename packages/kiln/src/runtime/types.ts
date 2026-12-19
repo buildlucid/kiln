@@ -260,6 +260,8 @@ export type RenderInfo<State = unknown> = {
 	 * when that data changes. Does nothing outside a cached section.
 	 */
 	tagCache(...tags: string[]): void;
+	/** Stops this section and all enclosing cached sections from being saved. Does nothing outside a cached section. */
+	noStore(): void;
 	/**
 	 * Adds HTML to an outlet, as `add to` does where the call happens. `once` adds it only the first time the render
 	 * sees that key, which never clashes with an `add to once` tag.
@@ -331,6 +333,7 @@ export type Section = {
 	readonly scope: Scope;
 	readonly deferred: string[];
 	readonly tags: Set<string>;
+	noStore: boolean;
 };
 
 /**
@@ -388,6 +391,7 @@ export const endCapture = (run: Run, capture: Capture): void => {
 	if (capture.additions === null && outer.at(-1) === capture) outer.pop();
 	const section = run.capture?.section;
 	if (section && capture.section && capture.section !== section) {
+		if (capture.section.noStore) section.noStore = true;
 		for (const id of capture.section.deferred) section.deferred.push(id);
 		for (const tag of capture.section.tags) section.tags.add(tag);
 	}
@@ -448,6 +452,10 @@ export class Run {
 			template: this.template.name,
 			signal: this.state.signal,
 			cached: Boolean(this.capture?.section),
+			noStore: () => {
+				const section = this.capture?.section;
+				if (section) section.noStore = true;
+			},
 			tagCache: (...tags) => {
 				const section = this.capture?.section;
 				for (const tag of tags) {

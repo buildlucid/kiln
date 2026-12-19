@@ -422,6 +422,46 @@ describe("cache tags", () => {
 	});
 });
 
+describe("noStore", () => {
+	const privateValue = withRender(async (render, value: string) => {
+		await Promise.resolve();
+		render.noStore();
+		return value;
+	});
+
+	test("renders a private section and its parents again while reusing its sibling", async () => {
+		const { cache, saved } = recording();
+		const run = (value: string) =>
+			render(
+				'{% cache "outer" %}{% cache "inner" %}{% include "part" with { value } %}{% endcache %}/{% cache "public" %}{{ value }}{% endcache %}{% endcache %}',
+				{
+					cache,
+					templates: { part: "{{ privateValue(value) }}" },
+					functions: { privateValue },
+					context: { value },
+				},
+			);
+		expect(await run("first")).toBe("first/first");
+		expect(await run("second")).toBe("second/first");
+		expect(saved.size).toBe(1);
+	});
+
+	test("does nothing outside a cached section", async () => {
+		const cache = memoryCache();
+		const run = (value: string) =>
+			render(
+				'{{ privateValue(value) }}/{% cache "public" %}{{ value }}{% endcache %}',
+				{
+					cache,
+					functions: { privateValue },
+					context: { value },
+				},
+			);
+		expect(await run("first")).toBe("first/first");
+		expect(await run("second")).toBe("second/first");
+	});
+});
+
 describe("cached", () => {
 	/** Says whether it runs inside a cached section, as a function reading request data would check. */
 	const where = withRender((render) => (render.cached ? "saved" : "live"));

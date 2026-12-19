@@ -1962,6 +1962,7 @@ class Compiler {
 					scope: inner,
 					deferred: [],
 					tags: new Set(),
+					noStore: false,
 				});
 				return after(body(run.within(capture), inner, out), () => {
 					endCapture(run, capture);
@@ -2017,6 +2018,7 @@ class Compiler {
 				const start = out.s.length;
 				const hadScript = state.islandScript;
 				return after(fresh(), (capture) => {
+					if (capture.section?.noStore) return;
 					const tags = [...(capture.section?.tags ?? [])].sort();
 					const manifest =
 						state.islands?.mode === "defer" ? state.islands.manifest : null;

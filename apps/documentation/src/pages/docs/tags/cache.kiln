@@ -115,6 +115,20 @@ const kiln = createKiln<{ url: URL }>({
 		<li>A deferred island renders on its own, so <code>cached</code> is false there. See <a href="/docs/tags/island/#query-strings">Query strings</a> on the island page.</li>
 	</ul>
 
+	<p>If a function finds out while rendering that its result is private, it can call <code>render.noStore()</code>. Kiln still outputs the section, but skips saving it and every cached section around it. Other sections can still be saved. Outside a cached section the call does nothing.</p>
+
+	{% apply highlight("ts") %}
+		{% verbatim %}
+const message = withRender(async (render) => {
+	const result = await readMessage();
+	if (result.private) render.noStore();
+	return result.text;
+});
+		{% endverbatim %}
+	{% endapply %}
+
+	<p>On a cache hit Kiln skips the function entirely. If the result can vary by visitor, keep it outside the cached section or include the visitor in the key.</p>
+
 	<h2>Scope</h2>
 
 	<p>The section can read the variables around it. Variables set inside it stay inside it, even ones that already exist outside, so a saved copy leaves the same variables behind as a fresh render. That includes variables set by blocks the section places and by fills of components it renders.</p>
