@@ -26,17 +26,22 @@ const next = async (
 };
 
 describe("renderStream", () => {
-	test("the parts of generated pages join up to the same HTML as render", async () => {
+	test("streamed pages match render even when calls finish in a different order", async () => {
 		await fc.assert(
-			fc.property(page, pageData, async (template, context) => {
-				const kiln = await environment(template, {
-					functions: { load: async (text: string) => text },
-				});
-				const parts = await readParts(
-					await kiln.renderStream("index", context),
-				);
-				expect(parts.join("")).toBe(await kiln.render("index", context));
-			}),
+			fc.property(
+				page,
+				pageData,
+				fc.scheduler(),
+				async (template, context, scheduler) => {
+					const load = scheduler.scheduleFunction(async (text: string) => text);
+					const kiln = await environment(template, { functions: { load } });
+					const parts = await scheduler.waitFor(
+						kiln.renderStream("index", context).then(readParts),
+					);
+					const html = await scheduler.waitFor(kiln.render("index", context));
+					expect(parts.join("")).toBe(html);
+				},
+			),
 			{ numRuns: 50 },
 		);
 	});

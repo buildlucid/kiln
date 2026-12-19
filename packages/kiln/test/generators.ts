@@ -10,16 +10,29 @@ export const pageData = fc.record({
 	items: fc.array(text, { maxLength: 5 }),
 });
 
-// Each part is valid on its own inside the loop, so shrinking can drop any of them.
-const part = fc.constantFrom(
+// Each fragment is valid on its own inside the loop, so shrinking can drop any of them.
+const fragment = fc.constantFrom(
 	"{{item}}",
 	"{{- item|upper -}}",
+	"{{loop.index}}.{{ item ~ title }}",
 	"<em>{{ load(item) }}</em>",
 	"{% set label=load(item) %}{{label|lower}}",
-	"{% if item %}{{ item }}{% else %}{{ title }}{% endif %}",
-	"{% for word in [item,title] %}{{loop.index}}.{{load(word)}}{% endfor %}",
 	'{% add to "head" %}{{ item }}{% endadd %}',
 	'{% add to "head" once %}{{ load(item) }}{% endadd %}',
+);
+const part = fc.oneof(
+	{ withCrossShrink: true },
+	fragment,
+	fragment.map(
+		(body) => `{% if item %}\n${body}\n{% else %}{{ title }}{% endif %}`,
+	),
+	fragment.map(
+		(body) => `{% for item in [item,title] %}\n${body}\n{% endfor %}`,
+	),
+	fragment.map(
+		(body) => `{% with { item: load(title) } %}${body}{% endwith %}`,
+	),
+	fragment.map((body) => `{% set copy %}${body}{% endset %}{{ copy }}`),
 );
 const gap = fc.constantFrom("", " ", "\n", "\r\n  ", "\n\n");
 
