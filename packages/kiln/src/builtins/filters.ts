@@ -620,7 +620,14 @@ const cachedFormatter = <T extends Formatter>(
 		for (const name of hashKeys(given)) {
 			if (name !== "locale") setOwn(settings, name, unwrap(given[name]));
 		}
-		formatter = create(locale, settings);
+		try {
+			formatter = create(locale, settings);
+		} catch (error) {
+			// Intl rejects unsupported locales and combinations of options.
+			if (error instanceof RangeError || error instanceof TypeError)
+				return issue("invalid-argument", error.message);
+			throw error;
+		}
 		if (cacheable) {
 			if (formatterCache.size > 500) formatterCache.clear();
 			formatterCache.set(key, formatter);

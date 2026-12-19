@@ -5,7 +5,7 @@ import {
 	KilnSyntaxError,
 } from "../errors.js";
 import { resolveTemplateName } from "../names.js";
-import type { Span } from "../source.js";
+import type { Source, Span } from "../source.js";
 import { suggest } from "../suggest.js";
 import {
 	type Gate,
@@ -135,16 +135,34 @@ export const locate = (
 	}
 	if (error instanceof KilnIssue)
 		return fail(run, span, error.code, error.message);
-	if (host !== undefined) {
-		return new KilnRenderError(
+	// Built-ins report invalid arguments with KilnIssue. Reading a host value can also throw inside a built-in.
+	return new KilnRenderError(
+		"host-error",
+		`${host ?? "Reading template data"} threw an error: ${errorMessage(error)}`,
+		run.template.source,
+		span,
+		{ cause: error },
+	);
+};
+
+/** Reads an already checked key when copying host data. A promise here is data, not a call to await. */
+export const readEntry = <K extends string | number>(
+	value: Readonly<Record<K, unknown>>,
+	key: K,
+	source: Source | string,
+	span?: Span,
+): unknown => {
+	try {
+		return value[key];
+	} catch (error) {
+		throw new KilnRenderError(
 			"host-error",
-			`${host} threw an error: ${errorMessage(error)}`,
-			run.template.source,
+			`Reading "${key}" threw an error: ${errorMessage(error)}`,
+			source,
 			span,
 			{ cause: error },
 		);
 	}
-	return fail(run, span, "invalid-argument", errorMessage(error));
 };
 
 /** Wraps a value or promise so any error is located at `span`. A promise also tells a streamed render it is waiting. */
@@ -732,7 +750,8 @@ export const isolatedScope = (
 	if (isPlainObject(variables)) {
 		const keys = hashKeys(variables);
 		consumeAt(run, span, keys.length);
-		for (const key of keys) scope[key] = variables[key] ?? null;
+		for (const key of keys)
+			scope[key] = readEntry(variables, key, run.template.source, span) ?? null;
 		return { scope, passed: keys };
 	}
 	if (variables instanceof Map) {

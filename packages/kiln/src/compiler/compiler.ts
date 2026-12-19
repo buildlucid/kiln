@@ -60,6 +60,7 @@ import {
 	locating,
 	markCaller,
 	passData,
+	readEntry,
 	silence,
 	step,
 	unhold,
@@ -1359,7 +1360,8 @@ class Compiler {
 			for (let i = index; i < end; i++) {
 				step(run, span);
 				const inner = reused ?? childScope(scope);
-				inner[valueName] = values[i] ?? null;
+				inner[valueName] =
+					readEntry(values, i, run.template.source, span) ?? null;
 				if (keyName !== null) inner[keyName] = keys ? (keys[i] ?? null) : i;
 				if (usesLoop) {
 					// A literal, so every `loop` hash shares one shape. Templates only read its own properties.
@@ -1514,7 +1516,14 @@ class Compiler {
 		const checkTypes = (run: Run, scope: Scope): void => {
 			for (const { name, type } of typed) {
 				const value = scope[name];
-				if (!matchesType(value, type, types)) {
+				if (
+					!locating(
+						run,
+						span,
+						() => matchesType(value, type, types),
+						`Checking prop "${name}"`,
+					)
+				) {
 					throw fail(
 						run,
 						span,
@@ -1867,7 +1876,8 @@ class Compiler {
 			const inner = childScope(scope);
 			if (isPlainObject(variables)) {
 				for (const key of hashKeys(variables))
-					inner[key] = variables[key] ?? null;
+					inner[key] =
+						readEntry(variables, key, run.template.source, span) ?? null;
 			} else if (variables instanceof Map) {
 				for (const key of mapKeys(variables)) {
 					inner[key] = variables.get(key) ?? null;
@@ -2305,7 +2315,7 @@ class Compiler {
 			const result: unknown[] = [];
 			for (let i = 0; i < list.length; i++) {
 				if (spreads[i]) {
-					for (const item of spreadItems(run, span, list[i])) result.push(item);
+					spreadItems(run, span, result, list[i]);
 				} else result.push(list[i]);
 			}
 			return result;
@@ -2775,7 +2785,9 @@ class Compiler {
 				);
 			}
 			const method =
-				typeof name === "string" ? getMethod(target, name) : undefined;
+				typeof name === "string"
+					? locating(run, span, () => getMethod(target, name))
+					: undefined;
 			if (!method) {
 				throw fail(
 					run,
@@ -3352,17 +3364,21 @@ const chainStops =
 		(optional &&
 			(target === null || target === undefined || target === MISSING));
 
-/** The items a spread copies, charged against `maxSteps` before they are copied. */
-const spreadItems = (run: Run, span: Span, value: unknown): unknown[] => {
-	if (Array.isArray(value)) {
-		locating(run, span, () => consume(run, value.length));
-		return value;
+/** Charges a spread against `maxSteps` before copying the items. */
+const spreadItems = (
+	run: Run,
+	span: Span,
+	result: unknown[],
+	value: unknown,
+): void => {
+	if (value === null || value === undefined) return;
+	if (Array.isArray(value) || value instanceof Set) {
+		locating(run, span, () => {
+			consume(run, Array.isArray(value) ? value.length : value.size);
+			for (const item of value) result.push(item);
+		});
+		return;
 	}
-	if (value instanceof Set) {
-		locating(run, span, () => consume(run, value.size));
-		return [...value];
-	}
-	if (value === null || value === undefined) return [];
 	throw fail(
 		run,
 		span,
@@ -3382,7 +3398,8 @@ const copyHash = (
 	if (isPlainObject(value)) {
 		const keys = hashKeys(value);
 		locating(run, span, () => consume(run, keys.length));
-		for (const key of keys) setOwn(target, key, value[key]);
+		for (const key of keys)
+			setOwn(target, key, readEntry(value, key, run.template.source, span));
 		return;
 	}
 	if (value instanceof Map) {
@@ -3586,8 +3603,7 @@ const buildArguments = (
 		const shape = shapes[i] as ArgumentShape;
 		const value = values[i];
 		if (shape.kind === "Positional") result.push(value);
-		else if (shape.kind === "Spread")
-			for (const item of spreadItems(run, span, value)) result.push(item);
+		else if (shape.kind === "Spread") spreadItems(run, span, result, value);
 		else {
 			named ??= {};
 			setOwn(named, shape.name, value);
@@ -3626,7 +3642,12 @@ export const loopItems = (
 	if (Array.isArray(value)) return { values: value, keys: null };
 	if (isPlainObject(value)) {
 		const keys = hashKeys(value);
-		return { values: keys.map((key) => value[key]), keys };
+		return {
+			values: keys.map((key) =>
+				readEntry(value, key, run.template.source, span),
+			),
+			keys,
+		};
 	}
 	if (value instanceof Map) {
 		if (wantKeys) {

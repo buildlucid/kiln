@@ -51,6 +51,8 @@ try {
 		</tbody>
 	</table>
 
+	<p>If a getter throws, Kiln reports a <code>host-error</code> and keeps the original error as its <code>cause</code>. This includes reading a hash in a loop, passing it to another template and copying island props.</p>
+
 	<h2>Checking templates</h2>
 
 	<p><code>check</code> parses a template and returns its problems without rendering it. Pass the source as the second argument to check text that isn't saved yet, such as a template being edited in a CMS.</p>

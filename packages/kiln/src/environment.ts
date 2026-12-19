@@ -35,6 +35,7 @@ import {
 	addSlotFlags,
 	importsFor,
 	isPromise,
+	readEntry,
 	renderTemplate,
 	silence,
 	unhold,
@@ -812,7 +813,7 @@ class Environment<State, Schema extends KilnSchema> implements EnvironmentCore {
 		const globals =
 			options.globals === undefined
 				? this.globals
-				: globalScope(this.globals, options.globals);
+				: globalScope(this.globals, options.globals, resolved);
 		const state = new RenderState(
 			this,
 			globals,
@@ -828,7 +829,8 @@ class Environment<State, Schema extends KilnSchema> implements EnvironmentCore {
 
 		const scope = childScope(globals);
 		const passed = hashKeys(context);
-		for (const key of passed) scope[key] = context[key] ?? null;
+		for (const key of passed)
+			scope[key] = readEntry(context, key, resolved) ?? null;
 		addSlotFlags(scope, template, null);
 
 		state.islands = options.islands ?? null;
@@ -866,11 +868,20 @@ type Prepared = {
 };
 
 /** A scope inside `parent` holding `values`: the environment's globals, or one render's over them. */
-const globalScope = (parent: Scope | null, values: unknown): Scope => {
+const globalScope = (
+	parent: Scope | null,
+	values: unknown,
+	template?: string,
+): Scope => {
 	if (!isPlainObject(values))
 		throw new TypeError("globals must be a plain object");
 	const scope = childScope(parent);
-	for (const key of hashKeys(values)) scope[key] = values[key] ?? null;
+	for (const key of hashKeys(values)) {
+		scope[key] =
+			(template === undefined
+				? values[key]
+				: readEntry(values, key, template)) ?? null;
+	}
 	return scope;
 };
 

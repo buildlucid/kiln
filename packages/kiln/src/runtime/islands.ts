@@ -8,6 +8,7 @@ import {
 	fail,
 	lendSteps,
 	markCaller,
+	readEntry,
 	renderTemplate,
 	returnSteps,
 } from "./render.js";
@@ -157,13 +158,17 @@ export const islandProps = (
 		depth: number,
 	): Record<string, JsonValue> => {
 		const result: Record<string, JsonValue> = {};
-		const entries = hash instanceof Map ? [...hash] : Object.entries(hash);
-		charge(entries.length);
-		for (const [key, item] of entries) {
+		const keys = hash instanceof Map ? [...hash.keys()] : Object.keys(hash);
+		charge(keys.length);
+		for (const key of keys) {
 			if (typeof key !== "string") {
 				throw invalid(path, "a hash with a key that isn't a string");
 			}
 			if (BLOCKED_NAMES.has(key)) continue;
+			const item =
+				hash instanceof Map
+					? hash.get(key)
+					: readEntry(hash, key, run.template.source, span);
 			result[key] = copy(item, path === "" ? key : `${path}.${key}`, depth + 1);
 		}
 		return result;
@@ -199,10 +204,21 @@ export const islandProps = (
 			);
 		}
 		seen.add(item);
-		if (Array.isArray(item)) charge(item.length);
-		const result = Array.isArray(item)
-			? item.map((entry, index) => copy(entry, `${path}[${index}]`, depth + 1))
-			: copyHash(item, path, depth);
+		let result: JsonValue;
+		if (Array.isArray(item)) {
+			const length = item.length;
+			charge(length);
+			result = [];
+			for (let i = 0; i < length; i++) {
+				result.push(
+					copy(
+						readEntry(item, i, run.template.source, span),
+						`${path}[${i}]`,
+						depth + 1,
+					),
+				);
+			}
+		} else result = copyHash(item, path, depth);
 		seen.delete(item);
 		return result;
 	};

@@ -90,6 +90,63 @@ describe("render errors", () => {
 		]);
 	});
 
+	test.each([
+		"{% for v in data %}{{ v }}{% endfor %}",
+		"{% with data %}{{ title }}{% endwith %}",
+		'{% include "part" with data %}',
+		'{% island "part" with data %}{% endisland %}',
+		"{{ { ...data }|json }}",
+		'{{ [data]|column("title") }}',
+		"{{ data|json }}",
+	])("locate a throwing getter in %s", async (body) => {
+		const cause = new Error("offline");
+		const data = {
+			get title() {
+				throw cause;
+			},
+		};
+		const error = await renderError(lines("first", body), {
+			context: { data },
+			templates: { part: "{{ title }}" },
+		});
+		expect(error).toMatchObject({
+			code: "host-error",
+			template: "index.kiln",
+			line: 2,
+		});
+		expect(error.cause).toBe(cause);
+	});
+
+	test("locate a throwing array getter at the loop", async () => {
+		const cause = new Error("item failed");
+		const items = Object.defineProperty([], "0", {
+			get() {
+				throw cause;
+			},
+		});
+		const error = await renderError(
+			"line one\n{% for v in items %}{{ v }}{% endfor %}",
+			{ context: { items } },
+		);
+		expect(error).toMatchObject({ code: "host-error", line: 2, cause });
+	});
+
+	test("name the page when reading the render context fails", async () => {
+		const cause = new Error("offline");
+		const error = await renderError("{{ title }}", {
+			context: {
+				get title() {
+					throw cause;
+				},
+			},
+		});
+		expect(error).toMatchObject({
+			code: "host-error",
+			template: "index.kiln",
+			cause,
+		});
+	});
+
 	test("from host functions keep the original error as cause", async () => {
 		const original = new Error("not found");
 		const error = (await renderError("{{ load() }}", {

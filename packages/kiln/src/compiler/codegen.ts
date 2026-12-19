@@ -1329,7 +1329,9 @@ class Generator {
 						...loop.sets.flatMap((name) => this.#forget(name)),
 					]
 				: []),
-			`const ${value} = ${values}[${index}] ?? null;`,
+			`let ${value};`,
+			`try { ${value} = ${values}[${index}] ?? null; }`,
+			`catch (error) { throw readError(run, [${span}, String(${index})], error); }`,
 			...(this.#plainUsed.has(`p${value}`)
 				? [
 						`let ${proto};`,
