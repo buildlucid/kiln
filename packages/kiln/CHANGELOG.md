@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed syntax errors in unfinished expressions pointing past the end of the template or into the next tag. Kiln now marks where the expression ends. ([8f614a2](https://github.com/buildlucid/kiln/commit/8f614a2f3c7907f1deacecf629f7b86a5447b78a))
+- Fixed the source range of the first text part in an interpolated string. It now starts after the opening quote. ([8457d9f](https://github.com/buildlucid/kiln/commit/8457d9f442b7589bc4d3cd3f68eec1099a8b872b))
+
 ## 1.10.0
 
 - Added `render.noStore()` for functions wrapped in `withRender`. Call it when a result is private to stop Kiln saving the current cached section and any section around it. ([005d444](https://github.com/buildlucid/kiln/commit/005d444ccf01d996a0271d3a423cc5b945ad9169))
