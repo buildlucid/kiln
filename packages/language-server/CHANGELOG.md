@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0
+
+- Added support for projects using TypeScript 7.1. Type information, completions and go to definition still work with TypeScript 6 and 7.0. ([0db5de9](https://github.com/buildlucid/kiln/commit/0db5de945dc2dc24e0de3e6de58f40f00fd849b1))
+- Updated `vscode-languageserver` to 11.0.2 and `vscode-languageserver-textdocument` to 1.0.16. ([0db5de9](https://github.com/buildlucid/kiln/commit/0db5de945dc2dc24e0de3e6de58f40f00fd849b1))
+- Uses `@lucidkiln/core` 1.10.0, including its fixes for standalone blocks and cached sections. ([cfbdb85](https://github.com/buildlucid/kiln/commit/cfbdb854237b9d31fe4c41f2bd18c983aea2c900)) ([67126da](https://github.com/buildlucid/kiln/commit/67126da436af4a62ef214bb1656a4593b0eeb034))
+
 ## 1.4.2
 
 - Uses `@lucidkiln/core` 1.8.0, so errors as you type include its new `check` diagnostics, and hover shows the updated docs for `sort`, `stripTags` and `title`. ([254eac3](https://github.com/buildlucid/kiln/commit/254eac3e753257157e3a498452a4fedf5548a442)) ([6096ce6](https://github.com/buildlucid/kiln/commit/6096ce6657632336eb4fcdfbce18ff1234293761))

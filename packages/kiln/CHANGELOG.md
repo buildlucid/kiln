@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.10.0
+
+- Added `render.noStore()` for functions wrapped in `withRender`. Call it when a result is private to stop Kiln saving the current cached section and any section around it. ([005d444](https://github.com/buildlucid/kiln/commit/005d444ccf01d996a0271d3a423cc5b945ad9169))
+- Fixed a cached section saving private `once` content from an earlier part of the page. Each section now saves its own additions. Kiln ignores copies saved by earlier versions and rebuilds them on first use. ([67126da](https://github.com/buildlucid/kiln/commit/67126da436af4a62ef214bb1656a4593b0eeb034))
+- Cache keys now distinguish dates from ISO strings, safe markup from plain text and `-0` from `0`. Numbers in a key must be finite. ([67126da](https://github.com/buildlucid/kiln/commit/67126da436af4a62ef214bb1656a4593b0eeb034))
+- Faster renders with many cache misses. Kiln buffers each section separately and can share concurrent reads and writes for the same key within one render. ([0a18549](https://github.com/buildlucid/kiln/commit/0a185495bcd96688f5bf1d5f2e9dbb44187e1527))
+- Aborting a render while a cache lookup or section is pending stops Kiln starting a later write. Aborting `evaluate()` also stops it waiting for imports. ([0a18549](https://github.com/buildlucid/kiln/commit/0a185495bcd96688f5bf1d5f2e9dbb44187e1527)) ([cfbdb85](https://github.com/buildlucid/kiln/commit/cfbdb854237b9d31fe4c41f2bd18c983aea2c900))
+- Fixed missing or duplicate island scripts when reusing cached sections, including sections that capture markup with `set`. ([a31c650](https://github.com/buildlucid/kiln/commit/a31c6509fe4251f2b0518977fb5833fea6ea9403))
+- Fixed `addTo()` calls in one expression adding content out of template order when functions or their arguments waited for different times. ([67126da](https://github.com/buildlucid/kiln/commit/67126da436af4a62ef214bb1656a4593b0eeb034))
+- Fixed `renderBlock()` skipping top-level `set` tags on pages without a layout, including tags that capture markup. ([cfbdb85](https://github.com/buildlucid/kiln/commit/cfbdb854237b9d31fe4c41f2bd18c983aea2c900))
+- A getter that throws when Kiln copies or filters data now gives a `host-error` with the original error as its `cause`. This includes loop items, island props and cache keys. ([7faaff9](https://github.com/buildlucid/kiln/commit/7faaff94f3203858352563a8b9e4acc372218e6b)) ([7cac727](https://github.com/buildlucid/kiln/commit/7cac7271f7ff54a3dc958dbbf388ea6f173e6975))
+- The `length` filter and `empty` test no longer copy all the keys and values of a `Map`. ([8f51f5f](https://github.com/buildlucid/kiln/commit/8f51f5f486e7a95c080bdffedf3922a4843d6890))
+- Updated the build tools to Vite+ 1.11.1 and TypeScript 7.1.2. Kiln still has no runtime dependencies. ([0db5de9](https://github.com/buildlucid/kiln/commit/0db5de945dc2dc24e0de3e6de58f40f00fd849b1))
+
 ## 1.9.0
 
 - Added `cached` to the render info that `withRender` functions get. It says whether the call runs inside a cached section, so a function can leave out data that changes between requests, such as the query string. ([00b1fbf](https://github.com/buildlucid/kiln/commit/00b1fbfc5b52c3464e92ee4d8bbb191dbf97c4f4))
