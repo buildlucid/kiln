@@ -23,6 +23,19 @@ describe("check", () => {
 		expect(await kiln.check("draft", "{{ fine }}")).toEqual([]);
 	});
 
+	test("points at the end of an incomplete expression without going past it", async () => {
+		const source = "Hello\n{{ name ~";
+		const diagnostics = await kiln.check("draft", source);
+		const end = { offset: source.length, line: 2, column: 10 };
+		expect(
+			diagnostics.find((d) => d.code === "unexpected-token"),
+		).toMatchObject({
+			message: "Expected a value but found the end of the expression",
+			start: end,
+			end,
+		});
+	});
+
 	test("reports a missing template", async () => {
 		expect((await kiln.check("missing")).map((d) => d.code)).toEqual([
 			"missing-template",

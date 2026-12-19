@@ -96,6 +96,9 @@ const NOT_TEST_WORDS = new Set([
 const COMPARISON_PUNCTUATORS = new Set(["==", "!=", "<", ">", "<=", ">="]);
 
 const describeToken = (token: Token): string => {
+	// The lexer inserts empty closing tokens to recover from missing delimiters.
+	if (token.start === token.end && token.type !== "eof")
+		return "the end of the expression";
 	switch (token.type) {
 		case "eof":
 			return "the end of the template";
@@ -175,10 +178,7 @@ class Parser {
 		token = this.#peek(),
 		code = "unexpected-token",
 	): never {
-		throw new ParseFailure(code, message, {
-			start: token.start,
-			end: Math.max(token.end, token.start + 1),
-		});
+		throw new ParseFailure(code, message, token);
 	}
 
 	#expectPunct(value: string): Token {
