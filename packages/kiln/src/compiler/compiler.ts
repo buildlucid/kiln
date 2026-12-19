@@ -510,6 +510,7 @@ class Compiler {
 			syntaxError: () => new KilnSyntaxError(diagnostics, source),
 			body: NOOP,
 			props: null,
+			blockSetup: null,
 			parent: null,
 			parentSpan: { start: 0, end: 0 },
 			blocks: new Map(),
@@ -1166,6 +1167,24 @@ class Compiler {
 			ranges.push(i, i + 1);
 		}
 		flush(statements.length);
+		if (top && this.#template.blocks.size > 0) {
+			const setup: Stmt[] = [];
+			const indexes: number[] = [];
+			compiled.forEach((run, index) => {
+				const start = ranges[2 * index] as number;
+				const end = ranges[2 * index + 1] as number;
+				for (let i = start; i < end; i++) {
+					const node = statements[i] as Statement;
+					if (node.type === "Props") setup.push(this.#template.props as Stmt);
+					else if (node.type === "Set" || node.type === "SetBlock") {
+						// A generated run can also contain output. Lift just the assignment out of it.
+						setup.push(end === start + 1 ? run : this.#statement(node));
+					} else continue;
+					indexes.push(i, i + 1);
+				}
+			});
+			this.#template.blockSetup = this.#sequence(setup, statements, indexes);
+		}
 		return this.#sequence(compiled, statements, ranges, top);
 	}
 

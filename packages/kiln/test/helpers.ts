@@ -66,7 +66,7 @@ const precompileAll = async (
 };
 
 /** An environment holding `template` as `index.kiln`, with any other templates alongside it. */
-const environment = async (template: string, options: TestOptions) => {
+export const environment = async (template: string, options: TestOptions) => {
 	const {
 		templates = {},
 		context: _context,

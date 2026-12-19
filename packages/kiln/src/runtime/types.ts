@@ -113,6 +113,8 @@ export type CompiledTemplate = {
 	body: Stmt;
 	/** The `props` tag, also run on its own when `renderBlock` reaches the top-most template. */
 	props: Stmt | null;
+	/** Top-level props and assignments for renderBlock on a standalone page. */
+	blockSetup: Stmt | null;
 	/** The `extends` expression, when the template has one. */
 	parent: Compiled | null;
 	parentSpan: Span;

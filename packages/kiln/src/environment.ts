@@ -742,10 +742,14 @@ class Environment<State, Schema extends KilnSchema> implements EnvironmentCore {
 
 		const run = new Run(state, template, 0, null, null);
 		const imports = importsFor(run, template);
-		run.imports = isPromise(imports) ? await imports : imports;
+		run.imports = isPromise(imports)
+			? await untilAborted(imports, state.signal, resolved)
+			: imports;
+		if (state.signal?.aborted) throw aborted(resolved);
 		const value = compiled.ev(run, childScope(state.globals));
-		if (!isPromise(value)) return value;
-		const result = unhold(await untilAborted(value, state.signal, resolved));
+		const result = isPromise(value)
+			? unhold(await untilAborted(value, state.signal, resolved))
+			: value;
 		// The signal may have been aborted while the last call was pending.
 		if (state.signal?.aborted) throw aborted(resolved);
 		return result;

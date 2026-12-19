@@ -5,7 +5,7 @@ import {
 	KilnRenderError,
 	memoryLoader,
 } from "../../src/index.js";
-import { later } from "../helpers.js";
+import { environment, later } from "../helpers.js";
 
 const layout =
 	'{% props title = "Site" %}<html><title>{{ title }}</title>{% block content %}base{% endblock %}{% block aside %}aside{% endblock %}</html>';
@@ -24,6 +24,18 @@ describe("renderBlock", () => {
 		expect(await kiln.renderBlock("search", "results", { query: "q" })).toBe(
 			"q",
 		);
+	});
+
+	test("runs only props and top-level assignments before a standalone block", async () => {
+		let calls = 0;
+		const kiln = await environment(
+			'{% props title = "Test" %}{% set label = title ~ "!" %}{{ missing }}' +
+				"{% set post = load() %}{% set heading %}<b>{{ label }} {{ post }}</b>{% endset %}" +
+				"{% block content %}{{ heading }}{% endblock %}",
+			{ functions: { load: () => later(++calls) } },
+		);
+		expect(await kiln.renderBlock("index", "content")).toBe("<b>Test! 1</b>");
+		expect(calls).toBe(1);
 	});
 
 	test("templates the block includes render in full", async () => {

@@ -963,15 +963,16 @@ const renderBody = (
 };
 
 /**
- * Renders one block of the top-most template in a chain, for `renderBlock`. Applies the template's `props`, but runs none of its other content.
+ * Standalone pages still run their assignments. A layout only supplies its props.
  */
 const renderOnlyBlock = (
 	run: Run,
 	scope: Scope,
 	out: Out,
 	name: string,
-): void | Promise<void> =>
-	after(run.template.props?.(run, scope, out), () => {
+): void | Promise<void> => {
+	const setup = run.depth === 0 ? run.template.blockSetup : run.template.props;
+	return after(setup?.(run, scope, out), () => {
 		const entry = run.blocks.get(name)?.[0];
 		if (!entry) {
 			throw new KilnRenderError(
@@ -984,6 +985,7 @@ const renderOnlyBlock = (
 		}
 		return entry.def.body(entry.run, blockScope(entry.def, scope), out);
 	});
+};
 
 /** Gives a component or include scope its `slots` hash, with a key for every slot the template outputs. */
 export const addSlotFlags = (

@@ -81,7 +81,7 @@ const results = await kiln.renderBlock("pages/search", "results", { query });
 
 	<ul>
 		<li>Kiln picks the block the full page would use, so a page's version wins over its layout's.</li>
-		<li>Top-level <code>set</code> tags in the page still run, so data the page loads is available.</li>
+		<li>Top-level <code>set</code> tags in the page still run, including captured markup, whether or not the page extends a layout. Other page content outside the block is skipped.</li>
 		<li>The block doesn't see variables the layout creates around it, such as a <code>for</code> loop's variable.</li>
 		<li>Asking for a block that doesn't exist is an error.</li>
 	</ul>

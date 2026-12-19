@@ -13,6 +13,27 @@ describe("export", () => {
 		).toEqual(["/blog/hello", "/blog/world"]);
 	});
 
+	test("aborts while an import is still loading", async () => {
+		const controller = new AbortController();
+		const pending = Promise.withResolvers<string>();
+		const loading = Promise.withResolvers<void>();
+		const kiln = createKiln({
+			loader: {
+				load: (name) => {
+					if (name === "page.kiln")
+						return '{% import "macros" as m %}{% export ttl = 30 %}';
+					loading.resolve();
+					return pending.promise;
+				},
+			},
+		});
+		const result = kiln.evaluate("page", "ttl", { signal: controller.signal });
+		await loading.promise;
+		controller.abort();
+		await expect(result).rejects.toMatchObject({ code: "aborted" });
+		pending.resolve("");
+	});
+
 	test("evaluate resolves to undefined for a name the template doesn't export", async () => {
 		expect(await evaluate("{% export a = 1 %}", "b")).toBeUndefined();
 	});
