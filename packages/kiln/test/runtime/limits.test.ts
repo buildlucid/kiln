@@ -1,6 +1,9 @@
+import * as fc from "fast-check";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createKiln, memoryLoader } from "../../src/index.js";
+import { page, pageData } from "../generators.js";
 import {
+	environment,
 	errorCode,
 	later,
 	readParts,
@@ -9,6 +12,30 @@ import {
 } from "../helpers.js";
 
 describe("maxSteps", () => {
+	test("counts nested loop passes once when some calls wait", async () => {
+		const template =
+			"{% for group in groups %}{% for n in group %}{{ load(n) }}{% endfor %}{% endfor %}";
+		const group = fc.array(fc.nat(9), { maxLength: 10 });
+		const load = (n: number) => (n % 2 === 0 ? n : Promise.resolve(n));
+		await fc.assert(
+			fc.property(
+				fc.array(group, { minLength: 1, maxLength: 8 }),
+				async (groups) => {
+					const values = groups.flat();
+					// Outer tag, then a pass and inner tag per group, then a pass, output and call per item.
+					const steps = 1 + 2 * groups.length + 3 * values.length;
+					const options = { context: { groups }, functions: { load } };
+					const run = (maxSteps: number) =>
+						render(template, { ...options, limits: { maxSteps } });
+					expect(await run(steps)).toBe(values.join(""));
+					await expect(run(steps - 1)).rejects.toMatchObject({
+						code: "limit-steps",
+					});
+				},
+			),
+		);
+	});
+
 	test("stops runaway loops", async () => {
 		const template =
 			"{% for i in 1..100 %}{% for j in 1..100 %}{% endfor %}{% endfor %}";
@@ -107,6 +134,33 @@ describe("maxSteps", () => {
 });
 
 describe("maxOutputLength", () => {
+	test("counts the full page at the same limit when streaming", async () => {
+		const functions = { load: async (text: string) => text };
+		await fc.assert(
+			fc.property(page, pageData, async (template, context) => {
+				const html = await render(template, { functions, context });
+				const limited = (maxOutputLength: number) =>
+					environment(template, { functions, limits: { maxOutputLength } });
+				const exact = await limited(html.length);
+				expect(await exact.render("index", context)).toBe(html);
+				const parts = await readParts(
+					await exact.renderStream("index", context),
+				);
+				expect(parts.join("")).toBe(html);
+
+				const short = await limited(html.length - 1);
+				const error = { code: "limit-output" };
+				await expect(short.render("index", context)).rejects.toMatchObject(
+					error,
+				);
+				await expect(
+					short.renderStream("index", context).then(readParts),
+				).rejects.toMatchObject(error);
+			}),
+			{ numRuns: 50 },
+		);
+	});
+
 	test("stops large output", async () => {
 		expect(
 			await errorCode("{% for i in 1..100 %}0123456789{% endfor %}", {
@@ -181,6 +235,34 @@ describe("maxOutputLength", () => {
 });
 
 describe("maxDepth", () => {
+	test("counts the deepest include chain across concurrent loop passes", async () => {
+		const template =
+			'{% for n in depths %}{% include "child" with { n } %}{% endfor %}';
+		const child =
+			'{% if n > 1 %}{% include "child" with { n: n - 1 } %}{% else %}{{ leaf() }}{% endif %}';
+		const chains = fc.array(fc.integer({ min: 2, max: 8 }), {
+			minLength: 2,
+			maxLength: 6,
+		});
+		await fc.assert(
+			fc.property(chains, async (depths) => {
+				const run = (maxDepth: number) =>
+					render(template, {
+						context: { depths },
+						templates: { child },
+						functions: { leaf: async () => "x" },
+						limits: { maxDepth },
+					});
+				const deepest = Math.max(...depths);
+				expect(await run(deepest)).toBe("x".repeat(depths.length));
+				await expect(run(deepest - 1)).rejects.toMatchObject({
+					code: "limit-depth",
+				});
+			}),
+			{ numRuns: 50 },
+		);
+	});
+
 	test("stops recursive includes, macros and blocks", async () => {
 		expect(await errorCode('{% include "index" %}')).toBe("limit-depth");
 		expect(
