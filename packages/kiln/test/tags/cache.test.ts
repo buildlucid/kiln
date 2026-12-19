@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
 	createKiln,
@@ -10,6 +11,7 @@ import {
 	withRender,
 } from "../../src/index.js";
 import {
+	environment,
 	errorCode,
 	lines,
 	readParts,
@@ -411,6 +413,54 @@ describe("cache", () => {
 });
 
 describe("cache tags", () => {
+	test("shares pending copies and replays only the sections left after clearing a tag", async () => {
+		const template =
+			'{% outlet "head" %}|{% for id in ids %}{% cache id %}' +
+			'{% set v = badge(id, version) %}{% add to "head" once %}{{ v }}{% endadd %}' +
+			"{{ v }};{% endcache %}{% endfor %}";
+		const badge = withRender((info, id: number, version: string) => {
+			info.tagCache(String(id));
+			return version + id;
+		});
+
+		await fc.assert(
+			fc.property(
+				fc.array(fc.nat(3), { maxLength: 8 }),
+				fc.scheduler(),
+				async (keys, scheduler) => {
+					const store = memoryCache();
+					let writes = 0;
+					const kiln = await environment(template, {
+						functions: { badge },
+						cache: {
+							get: (entry) =>
+								scheduler.schedule(Promise.resolve(store.get(entry)), "get"),
+							set: async (entry) => {
+								await scheduler.schedule(Promise.resolve(), "set");
+								writes++;
+								store.set(entry);
+							},
+						},
+					});
+					const run = (ids: number[], version: string) =>
+						scheduler.waitFor(kiln.render("index", { ids, version }));
+
+					// Repeat 0 and make 1 supply the once addition from its saved copy on the next page.
+					const ids = [0, ...keys, 0, 1];
+					expect(await run(ids, "a")).toBe(`a0|a${ids.join(";a")};`);
+					expect(writes).toBe(new Set(ids).size);
+
+					store.clear({ tags: ["0"] });
+					const reversed = ids.toReversed();
+					const values = reversed.map((id) => (id === 0 ? "b0" : `a${id}`));
+					expect(await run(reversed, "b")).toBe(`a1|${values.join(";")};`);
+					expect(writes).toBe(new Set(ids).size + 1);
+				},
+			),
+			{ numRuns: 50 },
+		);
+	});
+
 	/** A function that tags the section it runs in with its collection, as a host's data function would. */
 	const functions = {
 		documents: withRender((render, collection: string) => {

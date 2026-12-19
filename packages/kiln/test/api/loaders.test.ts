@@ -7,9 +7,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse, relative, sep } from "node:path";
+import * as fc from "fast-check";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { createKiln, memoryLoader } from "../../src/index.js";
+import { createKiln, KilnSyntaxError, memoryLoader } from "../../src/index.js";
 import { fileLoader } from "../../src/node.js";
+import { precompiling } from "../helpers.js";
 
 describe("memoryLoader", () => {
 	test("adds the .kiln extension to keys", async () => {
@@ -41,6 +43,47 @@ describe("memoryLoader", () => {
 });
 
 describe("caching", () => {
+	test.skipIf(precompiling)(
+		"only the latest load can fill the cache after repeated invalidations",
+		async () => {
+			const stale = fc.array(
+				fc.record({
+					source: fc.constantFrom("old", null, "{% if %}"),
+					all: fc.boolean(),
+				}),
+				{ minLength: 1, maxLength: 6 },
+			);
+			await fc.assert(
+				fc.property(stale, fc.scheduler(), async (versions, scheduler) => {
+					let source: string | null = null;
+					const load = vi.fn(() =>
+						scheduler.schedule(Promise.resolve(source), `load ${source}`),
+					);
+					const kiln = createKiln({ loader: { load } });
+					const pending = versions.map(async (version) => {
+						source = version.source;
+						const result = kiln.render("page");
+						kiln.invalidate(version.all ? undefined : "page");
+						if (source === "old") await expect(result).resolves.toBe("old");
+						else if (source === null)
+							await expect(result).rejects.toMatchObject({
+								code: "missing-template",
+							});
+						else await expect(result).rejects.toBeInstanceOf(KilnSyntaxError);
+					});
+
+					source = "new";
+					const [current] = await scheduler.waitFor(
+						Promise.all([kiln.render("page"), ...pending]),
+					);
+					expect(current).toBe("new");
+					expect(await scheduler.waitFor(kiln.render("page"))).toBe("new");
+					expect(load).toHaveBeenCalledTimes(versions.length + 1);
+				}),
+			);
+		},
+	);
+
 	test("the loader is called once per name until invalidate", async () => {
 		const sources: Record<string, string> = { "a.kiln": "v1" };
 		const load = vi.fn((name: string) => sources[name] ?? null);
