@@ -176,28 +176,45 @@ export const moveMarks = (
 
 /**
  * Takes the part of the render's output that is final and not yet taken: up to the first open outlet, with each
- * closed outlet's content in place. Close the outlets first to take the rest of the output.
+ * closed outlet's content in place. Close the outlets first to take the rest of the output, which is `length`
+ * characters so far. Calls `copy` with each range of the output, and `add` with each outlet's content, in order.
  */
-export const takeOutput = (state: RenderState, output: string): string => {
-	if (state.outlets === null) {
-		const text = state.taken === 0 ? output : output.slice(state.taken);
-		state.taken = output.length;
-		return text;
-	}
-	let text = "";
+export const takeFinal = (
+	state: RenderState,
+	length: number,
+	copy: (from: number, to: number) => void,
+	add: (content: string) => void,
+): void => {
 	let index = 0;
 	// Outlets are marked in the order they are reached, which is their order in the output. One in output running
 	// ahead comes after all of the render's output so far.
-	for (const mark of state.outlets.values()) {
+	for (const mark of state.outlets?.values() ?? []) {
 		if (index++ < state.takenOutlets) continue;
 		if (mark.out !== state.root) break;
-		text += output.slice(state.taken, mark.offset);
+		copy(state.taken, mark.offset);
 		state.taken = mark.offset;
-		if (mark.content === null) return text;
-		text += mark.content;
+		if (mark.content === null) return;
+		add(mark.content);
 		state.takenOutlets++;
 	}
-	text += output.slice(state.taken);
-	state.taken = output.length;
+	copy(state.taken, length);
+	state.taken = length;
+};
+
+/** Closes every outlet, and returns the whole output of a render that took none of it before. */
+export const finalOutput = (state: RenderState, output: string): string => {
+	if (state.outlets === null) return output;
+	closeOutlets(state);
+	let text = "";
+	takeFinal(
+		state,
+		output.length,
+		(from, to) => {
+			text += output.slice(from, to);
+		},
+		(content) => {
+			text += content;
+		},
+	);
 	return text;
 };

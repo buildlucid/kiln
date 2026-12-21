@@ -30,7 +30,7 @@ import { resolveTemplateName } from "./names.js";
 import type { EscapeStrategy } from "./parser/ast.js";
 import { ESCAPE_STRATEGIES } from "./parser/ast.js";
 import type { IslandMode } from "./runtime/islands.js";
-import { closeOutlets, takeOutput } from "./runtime/outlets.js";
+import { finalOutput } from "./runtime/outlets.js";
 import {
 	addSlotFlags,
 	importsFor,
@@ -41,7 +41,7 @@ import {
 	unhold,
 } from "./runtime/render.js";
 import { childScope } from "./runtime/scope.js";
-import { RenderStream } from "./runtime/stream.js";
+import { PieceEncoder, RenderStream } from "./runtime/stream.js";
 import {
 	type AbortSignalLike,
 	type CallableEntry,
@@ -626,8 +626,7 @@ class Environment<State, Schema extends KilnSchema> implements EnvironmentCore {
 		const { state, out } = render;
 		// The signal may have been aborted while the last call was pending, after the render's last check.
 		if (state.signal?.aborted) throw aborted(render.resolved);
-		closeOutlets(state);
-		const output = takeOutput(state, out.s);
+		const output = finalOutput(state, out.s);
 		if (output.length > state.maxSize) throw tooLong(render);
 		return output;
 	}
@@ -644,7 +643,6 @@ class Environment<State, Schema extends KilnSchema> implements EnvironmentCore {
 		let render = this.#prepare(name, context, options);
 		if (isPromise(render)) render = await render;
 		const { state, out } = render;
-		const encoder = new TextEncoder();
 		let controller!: ReadableStreamDefaultController<Uint8Array>;
 		let cancelled = false;
 		const stream = new ReadableStream<Uint8Array>({
@@ -677,22 +675,13 @@ class Environment<State, Schema extends KilnSchema> implements EnvironmentCore {
 			// stops at its next step.
 			const stop = () => failWith(aborted(render.resolved));
 			state.signal?.addEventListener?.("abort", stop);
-			// The first half of a character split across two sends, held back so each part encodes to valid UTF-8.
-			let held = "";
-			const send = (text: string) => {
+			const encoder = new PieceEncoder();
+			const send = (pieces: readonly string[]) => {
 				if (failed) return;
-				length += text.length;
+				for (const piece of pieces) length += piece.length;
 				if (length > state.maxSize) return failWith(tooLong(render));
-				text = held + text;
-				held = "";
-				const last = text.charCodeAt(text.length - 1);
-				if (last >= 0xd800 && last <= 0xdbff) {
-					held = text.slice(-1);
-					text = text.slice(0, -1);
-				}
-				if (!cancelled && text !== "") {
-					controller.enqueue(encoder.encode(text));
-				}
+				const part = encoder.encode(pieces);
+				if (!cancelled && part.length > 0) controller.enqueue(part);
 				open();
 			};
 			const output = new RenderStream(state, out, send);
@@ -700,7 +689,8 @@ class Environment<State, Schema extends KilnSchema> implements EnvironmentCore {
 			const close = () => {
 				state.signal?.removeEventListener?.("abort", stop);
 				if (failed || cancelled) return;
-				if (held !== "") controller.enqueue(encoder.encode(held));
+				const rest = encoder.end();
+				if (rest.length > 0) controller.enqueue(rest);
 				controller.close();
 			};
 			// Streamed islands follow the page, each as soon as it is ready.
@@ -714,7 +704,7 @@ class Environment<State, Schema extends KilnSchema> implements EnvironmentCore {
 				let left = islands.length;
 				for (const island of islands) {
 					island.then((html) => {
-						send(html);
+						send([html]);
 						if (--left === 0) close();
 					}, failWith);
 				}
@@ -834,7 +824,7 @@ class Environment<State, Schema extends KilnSchema> implements EnvironmentCore {
 		addSlotFlags(scope, template, null);
 
 		state.islands = options.islands ?? null;
-		const out = emptyOut();
+		const out = emptyOut(state);
 		state.root = out;
 		return { resolved, template, state, scope, passed, out };
 	}

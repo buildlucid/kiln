@@ -1,0 +1,22 @@
+{# Islands that defer or stream, with a cached section between them. #}
+{% extends "layouts/localized" %}
+
+{% block title %}Islands | {{ parent() }}{% endblock %}
+
+{% block content %}
+	<h1>Islands</h1>
+	{% cache ["latest", locale] for 300 %}
+		<ul>
+			{% for item in documentList("blog", { perPage: 5 }).items|slice(0, 5) %}
+				<li><a href="{{ item.route?.path }}">{{ item.fields.title ?? "Untitled" }}</a></li>
+			{% endfor %}
+		</ul>
+	{% endcache %}
+	<div class="cards">
+		{% for count in 1..6 %}
+			{% island "islands/latest-posts" with { count } %}
+				<p>Loading the latest posts…</p>
+			{% endisland %}
+		{% endfor %}
+	</div>
+{% endblock %}

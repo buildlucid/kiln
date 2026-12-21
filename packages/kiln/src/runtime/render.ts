@@ -10,17 +10,20 @@ import { suggest } from "../suggest.js";
 import {
 	type Gate,
 	gateFor,
+	isRoot,
 	mayRunAhead,
 	runAhead,
 	runSequence,
 } from "./ahead.js";
 import { Markup } from "./markup.js";
 import { childScope } from "./scope.js";
+import { gather, PIECE } from "./stream.js";
 import {
 	type BlockDef,
-	type BlockEntry,
+	BlockTable,
 	blockScope,
 	type CompiledTemplate,
+	lengthOf,
 	NO_IMPORTS,
 	type Out,
 	type RenderState,
@@ -196,6 +199,44 @@ export const locating = <T>(
 	}
 };
 
+/** One of your functions, filters or tests, as templates call it. */
+export type HostCall = {
+	call: (...args: unknown[]) => unknown;
+	/** Made with `withRender`, so it receives `RenderInfo` first. */
+	render: boolean;
+	/** Names it in errors. */
+	label: string;
+};
+
+/**
+ * Calls one of your functions, filters or tests. Errors it throws are located here, and the caller locates the
+ * rejection of a promise it returns. A thenable, such as a query builder, becomes a promise, and a promise tells a
+ * streamed render it is waiting.
+ */
+export const callHost = (
+	run: Run,
+	span: Span,
+	host: HostCall,
+	args: unknown[],
+): unknown => {
+	let value: unknown;
+	try {
+		value = host.render ? host.call(run.info, ...args) : host.call(...args);
+		if (
+			typeof value !== "object" ||
+			value === null ||
+			(!(value instanceof Promise) &&
+				typeof (value as { then?: unknown }).then !== "function")
+		) {
+			return value;
+		}
+	} catch (error) {
+		throw locate(run, span, error, host.label);
+	}
+	run.state.stream?.wait();
+	return value instanceof Promise ? value : Promise.resolve(value);
+};
+
 /*
  * Step leases.
  *
@@ -316,18 +357,23 @@ export const checkLength = (run: Run, text: string): string => {
 	return text;
 };
 
-/**
- * Appends text to an output buffer, enforcing `maxOutputLength`. Output running ahead counts together with the buffer
- * it joins, as it would if it had waited its turn.
- */
+/** Appends text to an output buffer, enforcing `maxOutputLength`. */
 export const write = (run: Run, out: Out, text: string, span: Span): void => {
 	out.s += text;
+	if (out.s.length > out.limit) overLimit(run, out, text.length, span);
+};
+
+/**
+ * What `write` does once a buffer is over its `limit`, after adding `added` characters. Output running ahead counts
+ * together with the buffer it joins, as it would if it had waited its turn.
+ */
+const overLimit = (run: Run, out: Out, added: number, span: Span): void => {
 	const state = run.state;
 	const ahead = out.ahead;
 	if (
-		out.s.length > state.maxSize ||
+		lengthOf(out) > state.maxSize ||
 		(ahead !== null &&
-			(ahead.size += text.length) + ahead.base.s.length > state.maxSize)
+			(ahead.size += added) + lengthOf(ahead.base) > state.maxSize)
 	) {
 		throw fail(
 			run,
@@ -335,6 +381,9 @@ export const write = (run: Run, out: Out, text: string, span: Span): void => {
 			"limit-output",
 			`Render stopped after ${state.maxSize} characters of output`,
 		);
+	}
+	if (state.stream !== null && out.s.length > PIECE && isRoot(state, out)) {
+		gather(out, state.maxSize);
 	}
 };
 
@@ -785,7 +834,7 @@ export const renderTemplate = (
 	depth: number,
 	slots: Map<string, SlotFill> | null,
 	passed: readonly string[] | null,
-	inherited: Map<string, BlockEntry[]> | null,
+	inherited: BlockTable | null,
 	caller: Run | null,
 	callerSpan: Span,
 	block?: string,
@@ -823,15 +872,12 @@ export const renderTemplate = (
 	// Every template in an inheritance chain shares one block table, most derived definition first, so `parent()` can find the next one from any level.
 	// A page that defines no blocks still needs a table of its own, for its layout's blocks.
 	if (inherited || template.blocks.size > 0 || template.parent !== null) {
-		const blocks = inherited ?? new Map<string, BlockEntry[]>();
+		const blocks = inherited ?? new BlockTable();
 		template.blockList ??= [...template.blocks];
 		const defined = template.blockList;
 		for (let i = 0; i < defined.length; i++) {
 			const [name, def] = defined[i] as readonly [string, BlockDef];
-			const entry = { def, run };
-			const list = blocks.get(name);
-			if (list) list.push(entry);
-			else blocks.set(name, [entry]);
+			blocks.add(name, { def, run });
 		}
 		run.blocks = blocks;
 	}

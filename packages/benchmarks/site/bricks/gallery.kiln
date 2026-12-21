@@ -1,0 +1,29 @@
+{% props brick: Brick %}
+
+{% set fields = brick.fields %}
+{% set previewing = isPreview() %}
+
+<section class="section gallery"{{ editable(brick) }}>
+	{% if fields.title or previewing %}
+		<h2 {{ editable(brick, "title") }}>{{ fields.title ?: "Add a title" }}</h2>
+	{% endif %}
+	<div class="media-grid" {{ editable(brick, "media") }}>
+		{% for media in fields.media ?? [] %}
+			<figure>
+				<picture>
+					{% if media.dark?.status == "ready" %}
+						<source media="(prefers-color-scheme: dark)" {{ attrs({ srcset: media.dark.url }) }}>
+					{% endif %}
+					<img {{ attrs({ src: media.url, alt: media.alt, loading: "lazy" }) }}>
+				</picture>
+				<figcaption>{{ media.title ?: media.key }}</figcaption>
+			</figure>
+		{% endfor %}
+	</div>
+	<ul>
+		{% for related in fields.related ?? [] %}
+			<li><a href="{{ related.route?.path ?? "#" }}">{{ related.fields?.title ?: related.collection ~ " #" ~ related.id }}</a></li>
+		{% endfor %}
+	</ul>
+	<p>{{ (fields.users ?? [])|map(user => user.username)|join(", ") ?: "—" }}</p>
+</section>

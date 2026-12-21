@@ -1,0 +1,12 @@
+{# A form built in a CMS, with every control. #}
+{% extends "layouts/localized" %}
+
+{% set form = document("form", { filter: { fields: { key: "contact" } } }) %}
+
+{% block title %}Contact | {{ parent() }}{% endblock %}
+
+{% block content %}
+	<h1>Contact</h1>
+	{% include "components/form" with { form } %}
+	<script type="application/json" id="form-settings">{{ form|json|raw }}</script>
+{% endblock %}

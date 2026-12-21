@@ -1,6 +1,7 @@
+import * as fc from "fast-check";
 import { describe, expect, test } from "vite-plus/test";
 import { KilnIssue } from "../errors.js";
-import { expose } from "../runtime/exposure.js";
+import { BLOCKED_NAMES, expose } from "../runtime/exposure.js";
 import { Markup } from "../runtime/markup.js";
 import type { Run } from "../runtime/types.js";
 import {
@@ -9,8 +10,8 @@ import {
 	Kept,
 	keyName,
 	toDate,
+	toJson,
 	toPieces,
-	toPlainData,
 } from "./helpers.js";
 
 /** A render with a step limit of 3. */
@@ -118,8 +119,10 @@ describe("toDate", () => {
 	});
 });
 
-describe("toPlainData", () => {
-	test("keeps only what templates could read", () => {
+describe("toJson", () => {
+	const never = () => "cycle";
+
+	test("writes only what templates could read", () => {
 		class Post {
 			static [expose] = ["title"];
 			title = "T";
@@ -131,34 +134,65 @@ describe("toPlainData", () => {
 			when: new Date(0),
 			skip: () => 1,
 			n: Number.NaN,
+			big: 12n,
+			safe: new Markup("<b>", "html"),
 		};
-		expect(toPlainData(data, () => "cycle", { what: "x" })).toEqual({
-			post: { title: "T" },
-			list: [1],
-			when: "1970-01-01T00:00:00.000Z",
-			n: null,
-		});
+		expect(toJson(data, never, { what: "x" })).toBe(
+			'{"post":{"title":"T"},"list":[1],"when":"1970-01-01T00:00:00.000Z","n":null,"big":"12","safe":"<b>"}',
+		);
+	});
+
+	test("writes what JSON.stringify does for plain data, at any indent", async () => {
+		await fc.assert(
+			fc.property(
+				fc.jsonValue(),
+				fc.constantFrom("", "  ", "\t", "->"),
+				(data, indent) => {
+					const options = { what: "x", indent };
+					expect(toJson(data, never, options)).toBe(
+						// Templates can't read blocked names, such as "constructor".
+						JSON.stringify(
+							data,
+							(key, value) => (BLOCKED_NAMES.has(key) ? undefined : value),
+							indent,
+						),
+					);
+					const script = toJson(data, never, { ...options, script: true });
+					expect(script).not.toMatch(/[<&\u2028\u2029]/);
+				},
+			),
+		);
+	});
+
+	test("orders a map's keys as a hash would, and keeps the last of two with one name", () => {
+		const map = new Map<unknown, unknown>([
+			["b", 1],
+			["2", "text"],
+			[2, "number"],
+			[1, null],
+		]);
+		expect(toJson(map, never, { what: "x" })).toBe(
+			'{"1":null,"2":"number","b":1}',
+		);
 	});
 
 	test("calls onCycle for values that contain themselves", () => {
 		const loop: Record<string, unknown> = {};
 		loop.self = loop;
-		expect(toPlainData(loop, () => "[Circular]", { what: "x" })).toEqual({
-			self: "[Circular]",
-		});
+		const twice = [{ a: 1 }];
+		expect(toJson([loop, twice, twice], never, { what: "x" })).toBe(
+			'[{"self":cycle},[{"a":1}],[{"a":1}]]',
+		);
 	});
-});
 
-describe("toPlainData limits", () => {
 	test("refuses data nested too deeply, and JSON longer than maxLength", () => {
 		let deep: unknown = 1;
 		for (let i = 0; i < 2000; i++) deep = [deep];
-		expect(() => toPlainData(deep, () => null, { what: "x" })).toThrow(
-			KilnIssue,
-		);
-		expect(() =>
-			toPlainData(["abcd", "abcd"], () => null, { what: "x", maxLength: 10 }),
-		).toThrow(KilnIssue);
+		expect(() => toJson(deep, never, { what: "x" })).toThrow(KilnIssue);
+		const limited = (maxLength: number) => () =>
+			toJson(["abcd", "abcd"], never, { what: "x", maxLength });
+		expect(limited(20)).not.toThrow();
+		expect(limited(10)).toThrow(KilnIssue);
 	});
 });
 

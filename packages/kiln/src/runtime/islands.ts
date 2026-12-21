@@ -1,7 +1,7 @@
 import type { Span } from "../source.js";
 import { BLOCKED_NAMES } from "./exposure.js";
 import { Markup } from "./markup.js";
-import { closeOutlets, takeOutput } from "./outlets.js";
+import { finalOutput } from "./outlets.js";
 import {
 	addSlotFlags,
 	consumeAt,
@@ -320,7 +320,7 @@ export const streamIsland = (
 	const passed = Object.keys(props);
 	for (const key of passed) scope[key] = props[key] ?? null;
 	addSlotFlags(scope, template, null);
-	const out = emptyOut();
+	const out = emptyOut(state);
 	state.root = out;
 	return Promise.resolve()
 		.then(() =>
@@ -345,8 +345,7 @@ export const streamIsland = (
 				if (state.signal?.aborted) {
 					throw fail(run, span, "aborted", "Render was aborted");
 				}
-				closeOutlets(state);
-				return `<template>${takeOutput(state, out.s)}</template><kiln-island fill="${n}"></kiln-island>`;
+				return `<template>${finalOutput(state, out.s)}</template><kiln-island fill="${n}"></kiln-island>`;
 			},
 			(error: unknown) => {
 				returnSteps(state);

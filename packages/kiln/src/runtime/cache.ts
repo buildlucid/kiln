@@ -205,7 +205,7 @@ const fresh = (
 		const manifest =
 			state.islands?.mode === "defer" ? state.islands.manifest : null;
 		const saved: Saved = {
-			html: part.s,
+			html: (part.pieces ?? []).join("") + part.s,
 			additions: additionsIn(capture.additions ?? []),
 			islands: manifest
 				? section.deferred.flatMap((id) => manifest[id] ?? [])

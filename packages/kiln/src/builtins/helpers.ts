@@ -276,36 +276,56 @@ export const readProperty = (item: unknown, name: string | number): unknown => {
 		: value;
 };
 
-/** How `toPlainData` charges for and limits its work. */
-export type PlainDataOptions = {
-	/** The filter or function converting, for error messages. */
+/** Characters that JSON escapes in a string, or that could end a `<script>` element or break JavaScript. */
+// oxlint-disable-next-line no-control-regex -- JSON escapes control characters
+const JSON_CHARACTERS = /["\\<>&\u0000-\u001f\u2028\u2029\ud800-\udfff]/;
+
+/** Escapes characters that could end a `<script>` element or break JavaScript, inside JSON strings. */
+const escapeScript = (json: string): string =>
+	json.replace(
+		/[<>&\u2028\u2029]/g,
+		(char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+	);
+
+/** How `toJson` writes, charges for and limits its work. */
+type JsonOptions = {
+	/** The filter or function, for error messages. */
 	what: string;
-	/** Called with the number of items in each list or hash before they are copied. */
+	/** Charges for each item and key converted, before they are read. */
 	charge?: (count: number) => void;
-	/** Refuses data whose JSON would be longer than this many characters. */
+	/** The longest JSON the result may make. */
 	maxLength?: number;
-	/** The spaces each level of the JSON is indented by, which `maxLength` counts. */
-	indent?: number;
+	/** What each level is indented by, up to 10 characters, as `JSON.stringify` takes it. */
+	indent?: string;
+	/** The level the JSON starts at, when it goes inside other JSON. */
+	depth?: number;
+	/** Escapes the characters that could end a `<script>` element or break JavaScript. */
+	script?: boolean;
 };
 
 /**
- * Converts a value into plain JSON data, following the safety model: hashes by own keys, class instances by exposed
- * members only, and sets, generators and other iterables as lists.
+ * Writes a value as JSON, following the safety model: hashes by own keys, class instances by exposed members only,
+ * and sets, generators and other iterables as lists. A function or symbol has no JSON, and gives undefined.
  *
- * `onCycle` decides what a repeated object becomes. While it converts, it counts the shortest JSON the data could
+ * `onCycle` decides the JSON of an object inside itself. While it writes, it counts the shortest JSON the data could
  * make, and stops at `maxLength`, so a value that shares one long string in many places can't make a huge string.
  */
-export const toPlainData = (
+export const toJson = (
 	value: unknown,
-	onCycle: () => unknown,
+	onCycle: () => string,
 	{
 		what,
 		charge = () => {},
 		maxLength = Infinity,
-		indent = 0,
-	}: PlainDataOptions,
-): unknown => {
-	const seen = new Set<object>();
+		indent = "",
+		depth = 0,
+		script = false,
+	}: JsonOptions,
+): string | undefined => {
+	const gap = script ? escapeScript(indent) : indent;
+	const colon = gap === "" ? ":" : ": ";
+	/** The objects around the value being written, outermost first. */
+	const around: object[] = [];
 	let size = 0;
 	const grow = (amount: number) => {
 		size += amount;
@@ -316,111 +336,124 @@ export const toPlainData = (
 			);
 		}
 	};
-	const convertItems = (items: Iterable<unknown>, depth: number): unknown[] => {
-		const result: unknown[] = [];
-		for (const item of items) {
-			grow(indent === 0 ? 1 : 2 + depth * indent);
-			result.push(convert(item, depth) ?? null);
-		}
-		return result;
+	const quote = (text: string): string => {
+		if (!JSON_CHARACTERS.test(text)) return `"${text}"`;
+		const json = JSON.stringify(text);
+		return script ? escapeScript(json) : json;
 	};
-	const convert = (value: unknown, depth: number): unknown => {
-		if (value === null || value === undefined) {
-			grow(4);
-			return null;
+	const list = (items: Iterable<unknown>, line: string): string => {
+		const inner = line + gap;
+		let json = "";
+		for (const item of items) {
+			grow(inner.length + 1);
+			json += `${json === "" ? "" : ","}${inner}${write(item, inner) ?? "null"}`;
 		}
+		return json === "" ? "[]" : `[${json}${line}]`;
+	};
+	/** `line` starts each line at the value's level: a new line and its indent, or nothing without one. */
+	const write = (value: unknown, line: string): string | undefined => {
 		switch (typeof value) {
 			case "string":
 				grow(value.length + 2);
-				return value;
+				return quote(value);
 			case "boolean":
 				grow(value ? 4 : 5);
-				return value;
-			case "number":
-				if (!Number.isFinite(value)) {
-					grow(4);
-					return null;
-				}
-				grow(String(value).length);
-				return value;
-			case "bigint": {
-				const text = value.toString();
-				grow(text.length + 2);
+				return value ? "true" : "false";
+			case "number": {
+				const text = Number.isFinite(value) ? String(value) : "null";
+				grow(text.length);
 				return text;
 			}
+			case "bigint":
+				return write(value.toString(), line);
 			case "function":
 			case "symbol":
 				return undefined;
 		}
-		if (value instanceof Markup) return convert(value.value, depth);
+		if (value === null || value === undefined) {
+			grow(4);
+			return "null";
+		}
+		if (value instanceof Markup) return write(value.value, line);
 		if (value instanceof Date) {
-			return convert(
+			return write(
 				Number.isNaN(value.getTime()) ? null : value.toISOString(),
-				depth,
+				line,
 			);
 		}
 		const object = value as object;
-		if (seen.has(object)) return onCycle();
-		checkDepth(depth + 1, what);
-		seen.add(object);
+		if (around.includes(object)) return onCycle();
+		checkDepth(around.length + 1, what);
+		around.push(object);
 		grow(2);
-		try {
-			if (Array.isArray(object)) {
-				charge(object.length);
-				return convertItems(object, depth + 1);
-			}
-			if (object instanceof Set) {
-				charge(object.size);
-				return convertItems(object, depth + 1);
-			}
-			if (
-				!isPlainObject(object) &&
-				!(object instanceof Map) &&
-				typeof (object as { [Symbol.iterator]?: unknown })[Symbol.iterator] ===
-					"function"
-			) {
-				const items: unknown[] = [];
-				for (const item of object as Iterable<unknown>) {
-					if (items.length === MAX_ITERABLE_ITEMS) {
-						return issue(
-							"limit-steps",
-							`"${what}" got an iterable with more than ${MAX_ITERABLE_ITEMS} items`,
-						);
-					}
-					charge(1);
-					items.push(item);
-				}
-				return convertItems(items, depth + 1);
-			}
-			const result: Record<string, unknown> = {};
-			const { keys, values } =
-				object instanceof Map
-					? mapContents(object)
-					: { keys: readableNames(object), values: null };
-			charge(keys.length);
-			for (let i = 0; i < keys.length; i++) {
-				const name = keyName(keys[i]);
-				if (name === null) continue;
-				const item = convert(
-					values ? values[i] : getAttr(object, name),
-					depth + 1,
-				);
-				if (item !== undefined && item !== MISSING) {
-					grow(name.length + (indent === 0 ? 4 : 6 + (depth + 1) * indent));
-					Object.defineProperty(result, name, {
-						value: item,
-						enumerable: true,
-						writable: true,
-						configurable: true,
-					});
-				}
-			}
-			return result;
-		} finally {
-			seen.delete(object);
-		}
+		const json = Array.isArray(object)
+			? (charge(object.length), list(object, line))
+			: isPlainObject(object)
+				? hash(object, line)
+				: other(object, line);
+		around.pop();
+		return json;
 	};
-	return convert(value, 0);
+	const hash = (object: Record<string, unknown>, line: string): string => {
+		const keys = hashKeys(object);
+		charge(keys.length);
+		const inner = line + gap;
+		let json = "";
+		for (const key of keys) {
+			const text = write(object[key], inner);
+			if (text === undefined) continue;
+			grow(key.length + inner.length + colon.length + 3);
+			json += `${json === "" ? "" : ","}${inner}${quote(key)}${colon}${text}`;
+		}
+		return json === "" ? "{}" : `{${json}${line}}`;
+	};
+	/** Sets and other iterables, maps and class instances. */
+	const other = (object: object, line: string): string => {
+		if (object instanceof Set) {
+			charge(object.size);
+			return list(object, line);
+		}
+		if (
+			!(object instanceof Map) &&
+			typeof (object as { [Symbol.iterator]?: unknown })[Symbol.iterator] ===
+				"function"
+		) {
+			const items: unknown[] = [];
+			for (const item of object as Iterable<unknown>) {
+				if (items.length === MAX_ITERABLE_ITEMS) {
+					return issue(
+						"limit-steps",
+						`"${what}" got an iterable with more than ${MAX_ITERABLE_ITEMS} items`,
+					);
+				}
+				charge(1);
+				items.push(item);
+			}
+			return list(items, line);
+		}
+		const { keys, values } =
+			object instanceof Map
+				? mapContents(object)
+				: { keys: readableNames(object), values: null };
+		charge(keys.length);
+		// Two keys of a map may have one name, such as 1 and "1". The names are written in the order a hash keeps them.
+		const inner = line + gap;
+		const texts: Record<string, string> = Object.create(null);
+		for (let i = 0; i < keys.length; i++) {
+			const name = keyName(keys[i]);
+			if (name === null) continue;
+			const item = values ? values[i] : getAttr(object, name);
+			const text = item === MISSING ? undefined : write(item, inner);
+			if (text === undefined) continue;
+			grow(name.length + inner.length + colon.length + 3);
+			texts[name] = text;
+		}
+		const names = Object.keys(texts);
+		return names.length === 0
+			? "{}"
+			: `{${names.map((name) => `${inner}${quote(name)}${colon}${texts[name]}`).join(",")}${line}}`;
+	};
+	return write(value, gap === "" ? "" : `\n${gap.repeat(depth)}`);
 };
 
 const isAsciiLetter = (code: number): boolean =>

@@ -5,8 +5,10 @@ import { write } from "./render.js";
 import { ownerOf } from "./scope.js";
 import {
 	additionLog,
+	type Ahead,
 	type Behind,
 	Capture,
+	lengthOf,
 	type Out,
 	type RenderState,
 	type Run,
@@ -42,15 +44,24 @@ export const mayRunAhead = (state: RenderState): boolean =>
 	state.ahead < MAX_AHEAD;
 
 /** Creates a buffer that counts towards the output limit of the buffer it will join. */
-export const branchOutput = (out: Out): Out => ({
+export const branchOutput = (
+	out: Out,
+	ahead: Ahead = out.ahead ?? { base: out, size: 0 },
+): Out => ({
 	s: "",
-	ahead: out.ahead ?? { base: out, size: 0 },
+	limit: -1,
+	pieces: null,
+	gathered: 0,
+	ahead,
 });
 
 /** Joins a buffer to its parent without counting its output twice. */
 export const joinOutput = (run: Run, out: Out, part: Out, span: Span): void => {
-	if (part.ahead) part.ahead.size -= part.s.length;
-	const offset = out.s.length;
+	if (part.ahead) part.ahead.size -= lengthOf(part);
+	const offset = lengthOf(out);
+	if (part.pieces !== null) {
+		for (const piece of part.pieces) write(run, out, piece, span);
+	}
 	write(run, out, part.s, span);
 	moveMarks(run.state, part, out, offset);
 };
@@ -348,7 +359,7 @@ export const passesFrom = (
 		state.ahead++;
 		const capture = new Capture(log, outer, section, behind);
 		capture.linked = false;
-		const segment: Out = { s: "", ahead: group };
+		const segment = branchOutput(out, group);
 		const segmentRun = run.within(capture);
 		segments.push(segment);
 		captures.push(capture);
@@ -386,9 +397,7 @@ export const passesFrom = (
  * See `Effects`.
  */
 export const contentSets = (run: Run): boolean => {
-	for (const entries of run.blocks.values()) {
-		for (const entry of entries) if (entry.def.sets) return true;
-	}
+	if (run.blocks.sets) return true;
 	if (run.slots !== null) {
 		for (const fill of run.slots.values()) if (fill.sets) return true;
 	}

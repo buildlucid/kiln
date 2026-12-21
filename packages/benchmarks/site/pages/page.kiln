@@ -1,0 +1,17 @@
+{# A page built in a CMS from content sections. #}
+{% extends "layouts/base" %}
+
+{% export paths = documentPaths("page") %}
+
+{% set page = document("page", { filter: { fields: { path: route.path } }, include: ["bricks"] }) ?? notFound() %}
+{% set alternates = page.route?.alternates %}
+
+{% block title %}{{ page.fields.title }} | {{ parent() }}{% endblock %}
+
+{% block content %}
+	<h1 {{ editable(page, "title") }}>{{ page.fields.title }}</h1>
+
+	{% for brick in page.bricks %}
+		{% include "bricks/" ~ brick.key with { brick: brick } %}
+	{% endfor %}
+{% endblock %}

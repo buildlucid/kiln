@@ -747,9 +747,8 @@ class Generator {
 
 	/**
 	 * Declarations at the start of a generated function: steps are counted in a local, see `#function`, and `b` marks
-	 * where the current run of text and outputs starts in `s`, see `#parts`, and `room` is how long `out` and `s` may
-	 * get before the output limit needs checking: none in output running ahead, which counts with the output it joins.
-	 * Checks the abort signal too, since a function may continue a run after a wait.
+	 * where the current run of text and outputs starts in `s`, see `#parts`. Checks the abort signal too, since a
+	 * function may continue a run after a wait.
 	 */
 	#start(span: string): string[] {
 		const fn = this.#fn;
@@ -763,7 +762,6 @@ class Generator {
 			"const state = run.state;",
 			"const maxSteps = state.maxSteps;",
 			"const maxSize = state.maxSize;",
-			"const room = out.ahead === null ? maxSize : -1;",
 			"let steps = state.steps;",
 			"const signal = state.signal;",
 			`signal !== undefined && signal.aborted && aborted(run, ${span});`,
@@ -985,7 +983,7 @@ class Generator {
 	 * run of text and outputs as one string, see `printParts`: an output fails when that string alone is too long, and
 	 * the run fails when writing it makes the output too long, located at its start. Generated code gathers text in
 	 * `s` for longer, so it marks where each run starts in `b`, and checks the whole output after each run. Output
-	 * running ahead writes each run as the closures do, since others count with it. See `#start`.
+	 * running ahead has a limit of -1, so it writes each run as the closures do, since others count with it.
 	 */
 	#parts(list: Statement[], groups: string[][]): string[][] {
 		const isPart = (statement: Statement) =>
@@ -1010,7 +1008,7 @@ class Generator {
 			const last = run.length - 1;
 			run[last] = [
 				...(run[last] as string[]),
-				`if (out.s.length + s.length > room) { write(run, out, s, ${at}); s = ""; }`,
+				`if (out.s.length + s.length > out.limit) { write(run, out, s, ${at}); s = ""; }`,
 			];
 			// One at a time, since a long run has more groups than a call can take as arguments.
 			for (const group of run) result.push(group);
@@ -1035,7 +1033,7 @@ class Generator {
 		// a run of text and outputs checks the run's text, and a call to one of your functions, which the closures write
 		// on its own, checks the whole output. See `#parts`.
 		const limit = this.#isHostCall(expression)
-			? `if (out.s.length + s.length > room) { write(run, out, s, ${span}); s = ""; }`
+			? `if (out.s.length + s.length > out.limit) { write(run, out, s, ${span}); s = ""; }`
 			: `if (s.length - b > maxSize) write(run, out, s, ${span});`;
 		if (expression.type === "Literal") {
 			return [step, `s += ${emitted(expression.value)};`, limit];

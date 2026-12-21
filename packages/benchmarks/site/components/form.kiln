@@ -1,0 +1,18 @@
+{% props form: hash | null %}
+{% set returned = form and query("form") == form.key ? query("status") : null %}
+{% if form and returned == "sent" and form.confirmation.type == "message" %}
+	<div{{ attrs({ id: "form-" ~ form.key, role: "status", tabindex: -1 }) }}><p>{{ form.confirmation.message }}</p></div>
+{% elseif form %}
+	<form{{ attrs({
+		id: "form-" ~ form.key,
+		method: "post",
+		action: form.action,
+		enctype: form.fields|find(field => field.control == "file") ? "multipart/form-data" : null,
+		"data-form": form.key,
+	}) }}>
+		{% for field in form.fields %}
+			{% include "components/form-field" with { field, id: form.key ~ "-" ~ field.key } %}
+		{% endfor %}
+		<button type="submit">{{ form.submitLabel }}</button>
+	</form>
+{% endif %}

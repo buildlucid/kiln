@@ -1,0 +1,15 @@
+{% props brick: Brick %}
+
+<section{{ attrs({ class: ["section", "banner", brick.fields.fullWidth ? "banner--wide"] }) }}{{ editable(brick) }}>
+	<h2 {{ editable(brick, "title") }}>{{ brick.fields.title }}</h2>
+	{% include "components/rich-text" with { node: brick.fields.intro, editable: editable(brick, "intro") } %}
+	{% if brick.fields.actions %}
+		<ul class="banner__actions"{{ editable(brick, "actions") }}>
+			{% for action in brick.fields.actions %}
+				{% if action.link?.url %}
+					<li{{ editable(action) }}><a class="button" href="{{ action.link.url }}"{{ attrs({ target: action.link.target }) }}>{{ action.link.label ?: action.title }}</a></li>
+				{% endif %}
+			{% endfor %}
+		</ul>
+	{% endif %}
+</section>

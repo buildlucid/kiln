@@ -49,7 +49,7 @@ import {
 	scanHtml,
 	toPieces,
 	toTime,
-	toPlainData,
+	toJson,
 } from "./helpers.js";
 
 type BuiltinEntry = Extract<CallableEntry, { kind: "builtin" }>;
@@ -807,13 +807,6 @@ const toLower = (text: string): string => text.toLowerCase();
 const upperPieces = (pieces: Pieces): Pieces => mapText(pieces, toUpper);
 const lowerPieces = (pieces: Pieces): Pieces => mapText(pieces, toLower);
 
-/** Escapes characters that could end a `<script>` element or break JavaScript, inside JSON strings. */
-const escapeJson = (json: string): string =>
-	json.replace(
-		/[<>&\u2028\u2029]/g,
-		(char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-	);
-
 export const builtinFilters: Record<string, BuiltinEntry> = {
 	// Changing case makes text at most three times longer, and changing it again doesn't add more, so these leave the
 	// output limit to whatever prints the result. A check here would cost the commonest filters a fifth of their speed.
@@ -1005,13 +998,11 @@ export const builtinFilters: Record<string, BuiltinEntry> = {
 				return issue("type-error", '"json" indent must be a number or string');
 			}
 			// `JSON.stringify` indents by at most 10 characters, and not at all for NaN.
-			const width =
+			const gap =
 				typeof indent === "number"
-					? Math.max(0, Math.min(10, Math.floor(indent))) || 0
-					: typeof indent === "string"
-						? Math.min(10, indent.length)
-						: 0;
-			const data = toPlainData(
+					? " ".repeat(Math.max(0, Math.min(10, Math.floor(indent))) || 0)
+					: (indent ?? "").slice(0, 10);
+			const json = toJson(
 				value,
 				() =>
 					issue(
@@ -1022,13 +1013,11 @@ export const builtinFilters: Record<string, BuiltinEntry> = {
 					what: "json",
 					charge: (count) => consume(run, count),
 					maxLength: run.state.maxSize,
-					indent: width,
+					indent: gap,
+					script: true,
 				},
 			);
-			return checkLength(
-				run,
-				escapeJson(JSON.stringify(data ?? null, null, indent ?? undefined)),
-			);
+			return checkLength(run, json ?? "null");
 		},
 		["indent"],
 	),

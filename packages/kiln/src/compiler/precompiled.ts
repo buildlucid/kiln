@@ -16,12 +16,14 @@ import {
 	rangeOperator,
 } from "../runtime/operators.js";
 import {
+	callHost,
 	checkLength,
 	consume,
 	embed,
 	embedKeyed,
 	embedScope,
 	fail,
+	type HostCall,
 	locate,
 	markCaller,
 	moreSteps,
@@ -224,14 +226,6 @@ type DeclaredProps = {
 	accepted: readonly string[] | null;
 };
 
-/** One of your functions or filters, as generated code calls it. */
-type HostCall = {
-	call: (...args: unknown[]) => unknown;
-	/** Made with `withRender`, so it receives `RenderInfo` first. */
-	render: boolean;
-	label: string;
-};
-
 const emitters = {
 	html: emitter("html"),
 	attr: emitter("attr"),
@@ -365,47 +359,12 @@ const runtime = {
 	loopItems,
 	checkValue,
 	assign,
-	/**
-	 * Calls one of your functions or filters as the closures do. Errors it throws are located here, and a promise it
-	 * returns is located where generated code waits for it, with `hostError`. A thenable becomes a promise, and a
-	 * promise tells a streamed render it is waiting.
-	 */
-	callHost: (
-		run: Run,
-		span: Span,
-		host: HostCall,
-		args: unknown[],
-	): unknown => {
-		let value: unknown;
-		try {
-			value = host.render ? host.call(run.info, ...args) : host.call(...args);
-		} catch (error) {
-			throw locate(run, span, error, host.label);
-		}
-		if (value instanceof Promise) {
-			run.state.stream?.wait();
-			return value;
-		}
-		if (
-			typeof value === "object" &&
-			value !== null &&
-			typeof (value as { then?: unknown }).then === "function"
-		) {
-			run.state.stream?.wait();
-			return Promise.resolve(value);
-		}
-		return value;
-	},
+	callHost,
 	/**
 	 * Whether a block that `placeBlock` placed may have set a variable. Any version of any block may run inside it,
-	 * through `parent()` and `block()`, so this is whether any of them sets one. Templates define few blocks.
+	 * through `parent()` and `block()`, so this is whether any of them sets one.
 	 */
-	blockSets: (run: Run): boolean => {
-		for (const entries of run.blocks.values()) {
-			for (const entry of entries) if (entry.def.sets) return true;
-		}
-		return false;
-	},
+	blockSets: (run: Run): boolean => run.blocks.sets,
 	/**
 	 * Locates an error thrown in generated code at the last property it read inline, where a getter in your data can
 	 * throw. Every other error is located already.

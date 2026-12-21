@@ -94,7 +94,7 @@ const renderFills = (
 	const from = (index: number): typeof slots | Promise<typeof slots> => {
 		for (let i = index; i < fills.length; i++) {
 			const [name, fill] = fills[i] as (typeof fills)[number];
-			const out = emptyOut();
+			const out = emptyOut(run.state);
 			const done = () => setOwn(slots, name, new Markup(out.s, "html"));
 			const result = fill.body(
 				fill.run.within(run.capture, run.blockDepth),

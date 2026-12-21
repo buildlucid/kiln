@@ -1,6 +1,11 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vite-plus/test";
-import { createKiln, KilnRenderError, type Loader } from "../../src/index.js";
+import {
+	createKiln,
+	KilnRenderError,
+	type Loader,
+	memoryCache,
+} from "../../src/index.js";
 import { page, pageData } from "../generators.js";
 import {
 	environment,
@@ -66,6 +71,48 @@ describe("renderStream", () => {
 		};
 		const parts = await readParts(await renderStream(template, options));
 		expect(parts.join("")).toBe(await render(template, options));
+	});
+
+	// Long pages are gathered and encoded in pieces, so these cover text that crosses from one piece to the next.
+	test("sends a long page whole, wherever its text and outlets fall", async () => {
+		const template = lines(
+			'{% outlet "head" %}',
+			"{% for n in 1..40 %}",
+			"	{{ text(n) }}{{ halves[0] }}{{ halves[1] }}",
+			'	{% cache "section" ~ n %}<b>{{ n }}: {{ text(n) }}</b>{% endcache %}',
+			"	{% if n == 20 %}",
+			'		{% add to "head" %}<i>{{ n }}</i>{% endadd %}',
+			"		{% flush %}",
+			'		{% outlet "middle" %}',
+			"	{% endif %}",
+			"{% endfor %}",
+			'{% add to "middle" %}<u>’</u>{% endadd %}',
+		);
+		const wait = async (n: number) => {
+			if (n % 7 === 0) await settle();
+			return `${n % 3 === 0 ? "’" : ""}${"abcdefghi ".repeat(n * 5)}`;
+		};
+		const options = {
+			functions: { text: wait },
+			context: { halves: ["\ud83d", "\ude00"] },
+		};
+		const html = await render(template, options);
+		expect(html.length).toBeGreaterThan(80_000);
+		const cache = memoryCache();
+		for (const stage of ["missing", "saved"]) {
+			const parts = await readParts(
+				await renderStream(template, { ...options, cache }),
+			);
+			expect(parts.length, stage).toBeGreaterThan(1);
+			expect(parts.join(""), stage).toBe(html);
+		}
+
+		const limited = (maxOutputLength: number) =>
+			renderStream(template, { ...options, limits: { maxOutputLength } });
+		expect((await readParts(await limited(html.length))).join("")).toBe(html);
+		await expect(
+			limited(html.length - 1).then(readParts),
+		).rejects.toMatchObject({ code: "limit-output" });
 	});
 
 	test("sends a template that never waits in one part", async () => {

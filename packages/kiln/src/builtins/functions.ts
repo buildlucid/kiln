@@ -6,6 +6,7 @@ import { checkLength, consume } from "../runtime/render.js";
 import type { CallableEntry, Run } from "../runtime/types.js";
 import {
 	compare,
+	hashKeys,
 	isEmpty,
 	isHashLike,
 	isPlainObject,
@@ -19,7 +20,7 @@ import {
 	keyName,
 	listOf,
 	toDate,
-	toPlainData,
+	toJson,
 } from "./helpers.js";
 
 type BuiltinEntry = Extract<CallableEntry, { kind: "builtin" }>;
@@ -31,6 +32,17 @@ const define = (
 
 /** Attribute names HTML allows: no spaces, quotes, `>`, `/`, `=` or control characters. */
 const ATTRIBUTE_NAME = /^[^\s"'>/=\p{Cc}]+$/u;
+
+/** Checks a name against `ATTRIBUTE_NAME`. Most names are lowercase letters and hyphens, which need no pattern. */
+const isAttributeName = (name: string): boolean => {
+	for (let i = 0; i < name.length; i++) {
+		const code = name.charCodeAt(i);
+		if ((code < 97 || code > 122) && code !== 45) {
+			return ATTRIBUTE_NAME.test(name);
+		}
+	}
+	return name !== "";
+};
 
 /** `max` and `min`, of their arguments or of the items of one list or the values of one hash. Charges for the items compared. */
 const extremes = (
@@ -57,30 +69,47 @@ const extremes = (
 
 /**
  * Turns one `attrs` value into its attribute text, or null to leave the attribute out. Lists are charged per item,
- * and refused before they are joined if the text would pass `maxOutputLength`.
+ * and refused once their text passes `maxOutputLength`.
  */
 const attributeValue = (run: Run, value: unknown): string | null => {
 	if (value === null || value === undefined || value === false) return null;
-	if (Array.isArray(value)) {
-		consume(run, value.length);
-		const parts = value
-			.filter(
-				(item) =>
-					item !== null && item !== undefined && item !== false && item !== "",
-			)
-			.map((item) => attributeText(item));
-		if (parts.length === 0) return null;
-		let length = parts.length - 1;
-		for (const part of parts) length += part.length;
-		if (length > run.state.maxSize) {
-			return issue(
-				"limit-output",
-				`"attrs" would build a string longer than the output limit of ${run.state.maxSize}`,
-			);
+	if (!Array.isArray(value)) return attributeText(value);
+	consume(run, value.length);
+	let text: string | null = null;
+	for (const item of value) {
+		if (item === null || item === undefined || item === false || item === "") {
+			continue;
 		}
-		return parts.join(" ");
+		const part = attributeText(item);
+		text = text === null ? part : `${text} ${part}`;
+		if (text.length > run.state.maxSize) attributesTooLong(run);
 	}
-	return attributeText(value);
+	return text;
+};
+
+const attributesTooLong = (run: Run): never =>
+	issue(
+		"limit-output",
+		`"attrs" would build a string longer than the output limit of ${run.state.maxSize}`,
+	);
+
+/** Adds one attribute to the `html` that `attrs` has built so far. */
+const addAttribute = (
+	run: Run,
+	html: string,
+	name: string,
+	value: unknown,
+): string => {
+	if (!isAttributeName(name)) {
+		issue("invalid-argument", `"${name}" is not a valid attribute name`);
+	}
+	if (value === true) return `${html} ${name}`;
+	const text = attributeValue(run, value);
+	if (text === null) return html;
+	if (html.length + name.length + text.length + 4 > run.state.maxSize) {
+		attributesTooLong(run);
+	}
+	return `${html} ${name}="${text}"`;
 };
 
 /** HTML markup is kept, except for `"`, which would end the quoted attribute. */
@@ -129,52 +158,47 @@ export const builtinFunctions: Record<string, BuiltinEntry> = {
 			const target = unwrap(attributes);
 			if (target === null || target === undefined)
 				return new Markup("", "html");
-			if (!isPlainObject(target) && !(target instanceof Map)) {
+			let html = "";
+			if (isPlainObject(target)) {
+				const names = hashKeys(target);
+				consume(run, names.length);
+				for (const name of names) {
+					html = addAttribute(run, html, name, target[name]);
+				}
+			} else if (target instanceof Map) {
+				const { values, keys } = entriesOf(run, target, "attrs");
+				for (let i = 0; i < keys.length; i++) {
+					const name = keyName(keys[i]);
+					if (name !== null) html = addAttribute(run, html, name, values[i]);
+				}
+			} else {
 				return issue(
 					"type-error",
 					`"attrs" needs a hash, but got a ${typeName(target)}`,
 				);
 			}
-			const { values, keys } = entriesOf(run, target, "attrs");
-			let html = "";
-			keys.forEach((key, index) => {
-				const name = keyName(key);
-				if (name === null) return;
-				if (!ATTRIBUTE_NAME.test(name)) {
-					issue("invalid-argument", `"${name}" is not a valid attribute name`);
-				}
-				const value = values[index];
-				if (value === true) {
-					html += ` ${name}`;
-					return;
-				}
-				const text = attributeValue(run, value);
-				if (text === null) return;
-				if (html.length + name.length + text.length + 4 > run.state.maxSize) {
-					issue(
-						"limit-output",
-						`"attrs" would build a string longer than the output limit of ${run.state.maxSize}`,
-					);
-				}
-				html += ` ${name}="${text}"`;
-			});
 			return new Markup(html, "html");
 		},
 		["attributes"],
 	),
 	dump: define((run, ...values) => {
 		if (!run.state.env.debug) return new Markup("", "html");
-		const data = values.map((value) =>
-			toPlainData(value, () => "[Circular]", {
-				what: "dump",
-				charge: (count) => consume(run, count),
-				maxLength: run.state.maxSize,
-				indent: 2,
-			}),
+		const several = values.length !== 1;
+		const items = values.map(
+			(value) =>
+				toJson(value, () => '"[Circular]"', {
+					what: "dump",
+					charge: (count) => consume(run, count),
+					maxLength: run.state.maxSize,
+					indent: "  ",
+					depth: several ? 1 : 0,
+				}) ?? "null",
 		);
 		const text = checkLength(
 			run,
-			JSON.stringify(data.length === 1 ? data[0] : data, null, 2) ?? "null",
+			several && items.length > 0
+				? `[\n  ${items.join(",\n  ")}\n]`
+				: (items[0] ?? "[]"),
 		);
 		return new Markup(
 			checkLength(run, `<pre class="kiln-dump">${escapeHtml(text)}</pre>`),

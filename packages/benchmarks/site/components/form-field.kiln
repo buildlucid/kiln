@@ -1,0 +1,52 @@
+{# One field of `components/form`, drawn by its control. #}
+{% props field: hash, id: string %}
+{% macro mark(field) %}{% if field.required %} <span aria-hidden="true">*</span>{% endif %}{% endmacro %}
+{% macro details(field, id) %}
+	{% if field.description %}
+		<p id="{{ id }}-description">{{ field.description }}</p>
+	{% endif %}
+	<p data-form--error="{{ field.key }}" hidden></p>
+{% endmacro %}
+{% set describedBy = field.description ? id ~ "-description" : null %}
+{% if field.control == "radio" or field.control == "checkboxes" %}
+	<fieldset{{ attrs({ "data-form--field": field.key, "aria-describedby": describedBy }) }}>
+		<legend>{{ field.label }}{{ mark(field) }}</legend>
+		{% for option in field.options %}
+			<label for="{{ id }}-{{ loop.index0 }}"><input{{ attrs({
+				id: id ~ "-" ~ loop.index0,
+				type: field.control == "radio" ? "radio" : "checkbox",
+				name: field.key,
+				value: option.value,
+				required: field.required and field.control == "radio",
+			}) }}> {{ option.label }}</label>
+		{% endfor %}
+		{{ details(field, id) }}
+	</fieldset>
+{% else %}
+	<div data-form--field="{{ field.key }}">
+		<label for="{{ id }}">{{ field.label }}{{ mark(field) }}</label>
+		{% if field.control == "textarea" %}
+			<textarea{{ attrs({ id, name: field.key, required: field.required, "aria-describedby": describedBy, rows: field.rows ?? 5 }) }}>{{ field.default ?? "" }}</textarea>
+		{% elseif field.control == "select" %}
+			<select{{ attrs({ id, name: field.key, required: field.required, "aria-describedby": describedBy }) }}>
+				<option value="">{{ field.placeholder ?? field.label }}</option>
+				{% for option in field.options %}
+					<option value="{{ option.value }}">{{ option.label }}</option>
+				{% endfor %}
+			</select>
+		{% else %}
+			<input{{ attrs({
+				id,
+				type: field.control,
+				name: field.key,
+				value: field.default,
+				required: field.required,
+				"aria-describedby": describedBy,
+				autocomplete: field.control in ["email", "tel", "url"] ? field.control : null,
+				placeholder: field.placeholder,
+				step: field.control == "number" ? (field.step ?? "any") : null,
+			}) }}>
+		{% endif %}
+		{{ details(field, id) }}
+	</div>
+{% endif %}

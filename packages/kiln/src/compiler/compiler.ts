@@ -49,10 +49,15 @@ import { checkLate, closeOutlets, recordAddition } from "../runtime/outlets.js";
 import {
 	after,
 	all,
+	callHost,
 	checkLength,
 	consume,
+	consumeAt,
 	embed,
+	embedKeyed,
+	embedScope,
 	fail,
+	type HostCall,
 	holdData,
 	isPromise,
 	loadTemplate,
@@ -88,6 +93,7 @@ import {
 	endCapture,
 	type Ev,
 	fillScope,
+	lengthOf,
 	type Out,
 	type PathStep,
 	type Run,
@@ -100,6 +106,7 @@ import {
 	BLOCKED_NAMES,
 	describeType,
 	describeValue,
+	equals,
 	hashKeys,
 	isEmpty,
 	isPlainObject,
@@ -330,6 +337,7 @@ const printParts = (list: Part[]): Stmt => {
 };
 
 const NO_STEPS: PathStep[] = [];
+const NO_ENTRIES: NonNullable<Compiled["entries"]> = { names: [], evs: [] };
 const NO_CHOICE: [string, string] = ["", ""];
 
 /** Emits both branches of a choice when compiling, or returns null when emitting one fails, so it fails at render. */
@@ -383,6 +391,17 @@ const readKeys = (
 	}
 	return value;
 };
+
+/** A character that takes two bytes. */
+const WIDE = /[\u0100-\uffff]/;
+
+/**
+ * Text cut from a source with a wide character in it, stored again at one byte a character when it holds none itself.
+ * JavaScript stores a whole string at one width and keeps that width for text cut from it, so one curly quote in a
+ * template would otherwise make every page that prints its text slower to join and encode.
+ */
+const narrow = (text: string): string =>
+	WIDE.test(text) ? text : (JSON.parse(JSON.stringify(text)) as string);
 
 const isBlank = (statement: Statement) =>
 	statement.type === "Text" && statement.value.trim() === "";
@@ -476,6 +495,8 @@ const scanLoopBody = (
 class Compiler {
 	readonly #env: EnvironmentCore;
 	readonly #source: Source;
+	/** Whether the source holds a wide character. See `narrow`. */
+	readonly #wide: boolean;
 	readonly #ast: TemplateNode;
 	readonly #diagnostics: Diagnostic[];
 	readonly #template: CompiledTemplate;
@@ -485,6 +506,8 @@ class Compiler {
 	#blockName: string | null = null;
 	#inMacro = false;
 	#expressionDepth = 0;
+	/** The calls that may add to outlets in the expressions being compiled together. See `#together`. */
+	#calls: { alone: boolean }[] | null = null;
 	readonly #importAliases = new Map<string, number>();
 	readonly #fromImports = new Map<string, { slot: number; name: string }>();
 	readonly #generated: GeneratedRuns | undefined;
@@ -499,6 +522,7 @@ class Compiler {
 		this.#env = env;
 		this.#generated = generated;
 		this.#source = source;
+		this.#wide = WIDE.test(source.text);
 		this.#ast = ast;
 		this.#diagnostics = diagnostics;
 		this.#strategy = env.autoescape;
@@ -1129,10 +1153,10 @@ class Compiler {
 			const statement = statements[i] as Statement;
 			const generated = this.#generated?.get(statement.span.start);
 			if (generated) {
-				const last = statements.findIndex(
-					(item, index) => index >= i && item.span.end === generated.end,
-				);
-				if (last !== -1) {
+				let last = i;
+				while (statements[last] && statements[last]?.span.end !== generated.end)
+					last++;
+				if (last < statements.length) {
 					flush(i);
 					compiled.push(generated.run);
 					ranges.push(i, last + 1);
@@ -1143,7 +1167,10 @@ class Compiler {
 			}
 			if (statement.type === "Text") {
 				if (parts.length === 0) partsStart = i;
-				parts.push({ text: statement.value, span: statement.span });
+				parts.push({
+					text: this.#wide ? narrow(statement.value) : statement.value,
+					span: statement.span,
+				});
 				continue;
 			}
 			if (statement.type === "Output") {
@@ -1298,8 +1325,20 @@ class Compiler {
 				body: this.#body(branch.body),
 			};
 		});
-		const alternate = node.alternate ? this.#body(node.alternate) : null;
+		const alternate = node.alternate ? this.#body(node.alternate) : NOOP;
 		const span = node.span;
+
+		const first = branches[0] as (typeof branches)[number];
+		// The commonest forms: one test that never waits, with or without an `else`.
+		if (branches.length === 1 && !first.async) {
+			const { test, body } = first;
+			return (run, scope, out) => {
+				step(run, span);
+				return truthy(test(run, scope))
+					? body(run, scope, out)
+					: alternate(run, scope, out);
+			};
+		}
 
 		const from = (
 			index: number,
@@ -1319,7 +1358,7 @@ class Compiler {
 				}
 				if (truthy(value)) return branch.body(run, scope, out);
 			}
-			return alternate?.(run, scope, out);
+			return alternate(run, scope, out);
 		};
 
 		return (run, scope, out) => {
@@ -1476,7 +1515,7 @@ class Compiler {
 		const { name, span } = node;
 		return (run, scope) => {
 			step(run, span);
-			const out = emptyOut();
+			const out = emptyOut(run.state);
 			const result = body(run, scope, out);
 			const finish = () =>
 				assign(run, scope, name, new Markup(out.s, strategy), span);
@@ -1510,12 +1549,15 @@ class Compiler {
 		const templateName = this.#template.name;
 		// Types are only checked in strict mode. Lenient mode passes values through.
 		const typed = strict
-			? props.flatMap(({ name, type }) => (type ? [{ name, type }] : []))
+			? props.flatMap(({ name, type }) =>
+					type ? [{ name, type, kinds: valueKinds(type) }] : [],
+				)
 			: [];
 
 		const checkTypes = (run: Run, scope: Scope): void => {
-			for (const { name, type } of typed) {
+			for (const { name, type, kinds } of typed) {
 				const value = scope[name];
+				if (kinds.has(kindOf(value))) continue;
 				if (
 					!locating(
 						run,
@@ -1577,9 +1619,11 @@ class Compiler {
 			return extra;
 		};
 
+		// The last list of passed names found to fit. A tag that knows its names passes the same frozen list each time.
+		let accepted: readonly string[] | null = null;
 		const apply: Stmt = (run, scope) => {
 			if (rest !== null) scope[rest] = collect(run, scope);
-			else if (strict && run.passed) {
+			else if (strict && run.passed && run.passed !== accepted) {
 				for (const key of run.passed) {
 					if (!declared.has(key) && key !== "slots") {
 						throw fail(
@@ -1591,6 +1635,7 @@ class Compiler {
 						);
 					}
 				}
+				if (Object.isFrozen(run.passed)) accepted = run.passed;
 			}
 			if (typed.length === 0) return fill(run, scope, 0);
 			return after(fill(run, scope, 0), () => checkTypes(run, scope));
@@ -1650,14 +1695,8 @@ class Compiler {
 	}
 
 	#include(node: Extract<Statement, { type: "Include" }>): Stmt {
-		const { ignoreMissing, span } = node;
-		return this.#embedding(
-			node.template,
-			node.with,
-			span,
-			(run, out, name, variables) =>
-				embed(run, out, span, name, variables, null, ignoreMissing),
-		);
+		const { ignoreMissing } = node;
+		return this.#embed(node, node.span, ignoreMissing, () => null);
 	}
 
 	#component(node: Extract<Statement, { type: "Component" }>): Stmt {
@@ -1682,23 +1721,109 @@ class Compiler {
 				sets: mayWrite(node.body),
 			});
 		}
-		return this.#embedding(
-			node.template,
-			node.with,
-			span,
-			(run, out, name, variables, callerScope) => {
-				const slots = new Map<string, SlotFill>();
-				for (const fill of fills) {
-					slots.set(fill.name, {
-						body: fill.body,
-						run,
-						scope: callerScope,
-						sets: fill.sets,
-					});
-				}
-				return embed(run, out, span, name, variables, slots, false);
-			},
+		return this.#embed(node, span, false, (run, scope) => {
+			const slots = new Map<string, SlotFill>();
+			for (const { name, body, sets } of fills) {
+				slots.set(name, { body, run, scope, sets });
+			}
+			return slots;
+		});
+	}
+
+	/**
+	 * Renders an include or component, whose fills come from `slotsFor`. When the names in `with` are known and nothing
+	 * waits, the values go straight into the template's scope, rather than into a hash that is then copied.
+	 */
+	#embed(
+		node: { template: Expression; with: Expression | null },
+		span: Span,
+		ignoreMissing: boolean,
+		slotsFor: (run: Run, scope: Scope) => Map<string, SlotFill> | null,
+	): Stmt {
+		const values = this.#embedValues(node.template, node.with);
+		const { template, variables } = values;
+		const { names, evs } = variables.entries ?? NO_ENTRIES;
+		if (
+			template.async ||
+			(node.with !== null && variables.entries === undefined) ||
+			names.some((name) => BLOCKED_NAMES.has(name))
+		) {
+			return this.#embedding(values, span, (run, out, name, passed, scope) =>
+				embed(
+					run,
+					out,
+					span,
+					name,
+					passed,
+					slotsFor(run, scope),
+					ignoreMissing,
+				),
+			);
+		}
+		// Each name once, in the order a hash holds its keys. Frozen, so `props` can remember it; see `#props`.
+		const passed = Object.freeze(
+			Object.keys(Object.fromEntries(names.map((name) => [name, true]))),
 		);
+		const fill = (run: Run, scope: Scope): Scope => {
+			const inner = childScope(run.state.globals);
+			for (let i = 0; i < evs.length; i++) {
+				inner[names[i] as string] = (evs[i] as Ev)(run, scope) ?? null;
+			}
+			if (passed.length > 0) consumeAt(run, span, passed.length);
+			return inner;
+		};
+		const nameEv = template.ev;
+		const nameSpan = node.template.span;
+		const keyed = template.keyed;
+		if (keyed) {
+			const { prefix, key: keyEv, join } = keyed;
+			return (run, scope, out) => {
+				step(run, span);
+				const key = keyEv(run, scope);
+				const name = typeof key === "string" ? null : join(key, run);
+				const inner = fill(run, scope);
+				const slots = slotsFor(run, scope);
+				return name === null
+					? embedKeyed(
+							run,
+							out,
+							span,
+							prefix,
+							key as string,
+							nameSpan,
+							inner,
+							passed,
+							slots,
+							ignoreMissing,
+						)
+					: embedScope(
+							run,
+							out,
+							span,
+							name,
+							inner,
+							passed,
+							slots,
+							ignoreMissing,
+						);
+			};
+		}
+		return (run, scope, out) => {
+			step(run, span);
+			const name = nameEv(run, scope);
+			const inner = fill(run, scope);
+			const slots = slotsFor(run, scope);
+			return embedScope(
+				run,
+				out,
+				span,
+				name,
+				inner,
+				passed,
+				slots,
+				ignoreMissing,
+			);
+		};
 	}
 
 	/**
@@ -1791,8 +1916,7 @@ class Compiler {
 			return embed(run, out, span, name, props, null, false);
 		};
 		return this.#embedding(
-			node.template,
-			node.with,
+			this.#embedValues(node.template, node.with),
 			span,
 			(run, out, name, variables, scope) =>
 				// Which island brings the script, and the order streamed islands are numbered in, follow the page, so an
@@ -1803,13 +1927,20 @@ class Compiler {
 		);
 	}
 
+	/** Compiles the template name and `with` value of an include, component or island, which are worked out together. */
+	#embedValues(template: Expression, variables: Expression | null) {
+		return this.#together(() => ({
+			template: this.#expr(template),
+			variables: variables ? this.#expr(variables) : constant(null),
+		}));
+	}
+
 	/**
-	 * Evaluates an include's or component's template name and `with` value, then renders it with `render`. Both are
-	 * evaluated before either is waited for.
+	 * Evaluates a template name and `with` value, then renders them with `render`. Both are evaluated before either is
+	 * waited for.
 	 */
 	#embedding(
-		templateNode: Expression,
-		withNode: Expression | null,
+		{ template, variables }: { template: Compiled; variables: Compiled },
 		span: Span,
 		render: (
 			run: Run,
@@ -1819,21 +1950,19 @@ class Compiler {
 			scope: Scope,
 		) => void | Promise<void>,
 	): Stmt {
-		const template = this.#expr(templateNode);
-		const withValue = withNode ? this.#expr(withNode) : constant(null);
-		if (!template.async && !withValue.async) {
+		if (!template.async && !variables.async) {
 			const name = template.ev;
-			const variables = withValue.ev;
+			const passed = variables.ev;
 			return (run, scope, out) => {
 				step(run, span);
-				return render(run, out, name(run, scope), variables(run, scope), scope);
+				return render(run, out, name(run, scope), passed(run, scope), scope);
 			};
 		}
-		const values = evalAll([template, withValue]);
+		const values = evalAll([template, variables]);
 		return (run, scope, out) => {
 			step(run, span);
-			return after(values(run, scope), ([name, variables]) =>
-				render(run, out, name, variables, scope),
+			return after(values(run, scope), ([name, passed]) =>
+				render(run, out, name, passed, scope),
 			);
 		};
 	}
@@ -1841,9 +1970,11 @@ class Compiler {
 	#slot(node: Extract<Statement, { type: "Slot" }>): Stmt {
 		const fallback = this.#body(node.body);
 		const { name, span } = node;
+		// The fallback renders in a scope of its own when it sets variables, so they stay inside it.
+		const sets = setsVariables(node.body);
 		return (run, scope, out) => {
 			const fill = run.slots?.get(name);
-			if (!fill) return fallback(run, childScope(scope), out);
+			if (!fill) return fallback(run, sets ? childScope(scope) : scope, out);
 			try {
 				// The fill renders in the capture the slot is in, such as a cached section.
 				const result = fill.body(
@@ -1907,8 +2038,10 @@ class Compiler {
 	 * it. The key and `for` are checked even without a store, so mistakes show up before a store is added.
 	 */
 	#cache(node: Extract<Statement, { type: "Cache" }>): Stmt {
-		const key = this.#expr(node.key);
-		const seconds = node.seconds ? this.#expr(node.seconds) : null;
+		const { key, seconds } = this.#together(() => ({
+			key: this.#expr(node.key),
+			seconds: node.seconds ? this.#expr(node.seconds) : null,
+		}));
 		const body = this.#body(node.body);
 		const span = node.span;
 		const first = node.body[0];
@@ -2060,7 +2193,7 @@ class Compiler {
 					`Outlet "${name}" is used more than once in this render`,
 				);
 			}
-			state.outlets.set(name, { out, offset: out.s.length, content: null });
+			state.outlets.set(name, { out, offset: lengthOf(out), content: null });
 		};
 		// Outlets are marked in the order of the page, so one running ahead waits for the parts before it.
 		return (run, _scope, out) => {
@@ -2110,7 +2243,7 @@ class Compiler {
 		): void | Promise<void> => {
 			const section = run.state.env.cache && run.capture?.section;
 			if (once !== null && (section ?? run.state).once?.has(once)) return;
-			const capture = emptyOut();
+			const capture = emptyOut(run.state);
 			return after(body(run, childScope(scope), capture), () =>
 				recordAddition(run, span, { outlet, html: capture.s, once }, front),
 			);
@@ -2137,10 +2270,12 @@ class Compiler {
 			ev: (_run, scope) => scope[CAPTURED],
 			async: false,
 		};
-		let chain = input;
-		for (const filter of node.filters) {
-			chain = this.#filterCall(filter, chain);
-		}
+		const chain = this.#together(() =>
+			node.filters.reduce(
+				(value, filter) => this.#filterCall(filter, value),
+				input,
+			),
+		);
 		const result = chain.ev;
 		const span = node.span;
 		// The result is printed like `{{ }}` output: markup as it is, and anything else, such as a plain string from a
@@ -2158,7 +2293,7 @@ class Compiler {
 
 		return (run, scope, out) => {
 			step(run, span);
-			const captured = emptyOut();
+			const captured = emptyOut(run.state);
 			return after(body(run, scope, captured), () => {
 				const inner = childScope(scope);
 				// The body was escaped as it rendered, so filters get it as markup. Without autoescape, it is plain text.
@@ -2175,7 +2310,37 @@ class Compiler {
 
 	// Expressions
 
+	/**
+	 * Compiles expressions that a statement works out together, before it waits for any of them.
+	 *
+	 * Calls that wait side by side each need a capture, so what they add to outlets stays in the template's order. Most
+	 * statements make one call at most, and nothing else in the page adds to outlets where it does while it waits, so
+	 * that call is marked `alone` and goes without.
+	 */
+	#together<T>(compile: () => T): T {
+		if (this.#calls !== null) return compile();
+		const calls: { alone: boolean }[] = [];
+		this.#calls = calls;
+		try {
+			return compile();
+		} finally {
+			this.#calls = null;
+			const [call] = calls;
+			if (call !== undefined && calls.length === 1) call.alone = true;
+		}
+	}
+
+	/** Notes a call that may add to outlets. `alone` is only set once its statement's expressions are compiled. */
+	#adds(): { readonly alone: boolean } {
+		const call = { alone: false };
+		this.#calls?.push(call);
+		return call;
+	}
+
 	#expr(node: Expression, guard = false): Compiled {
+		if (this.#calls === null) {
+			return this.#together(() => this.#expr(node, guard));
+		}
 		// Long operator or filter chains nest deeply without parentheses, so guard compile and render recursion here.
 		if (++this.#expressionDepth > MAX_EXPRESSION_DEPTH) {
 			this.#expressionDepth = 0;
@@ -2218,12 +2383,19 @@ class Compiler {
 			case "OptionalChain": {
 				// `?.` guards its whole chain, so missing variables and properties in it become null.
 				const inner = this.#expr(node.expression, true);
+				const missing = guard ? MISSING : null;
+				if (!inner.async) {
+					const ev = inner.ev;
+					return {
+						ev: (run, scope) => {
+							const value = ev(run, scope);
+							return value === SHORT || value === MISSING ? missing : value;
+						},
+						async: false,
+					};
+				}
 				return map1(inner, (value) =>
-					value === SHORT || value === MISSING
-						? guard
-							? MISSING
-							: null
-						: value,
+					value === SHORT || value === MISSING ? missing : value,
 				);
 			}
 			case "Call":
@@ -2352,8 +2524,27 @@ class Compiler {
 			}
 			compiled.push(this.#expr(entry.value));
 		}
-		const values = evalAll(compiled);
 		const span = node.span;
+		const async = compiled.some((item) => item.async);
+		// The commonest hashes, whose keys are all known and whose values never wait, are built in place.
+		const names = entries.flatMap((entry) =>
+			entry.spread || entry.key === null ? [] : [entry.key],
+		);
+		if (!async && names.length === entries.length) {
+			const evs = compiled.map((item) => item.ev);
+			return {
+				ev: (run, scope) => {
+					const result: Record<string, unknown> = {};
+					for (let i = 0; i < evs.length; i++) {
+						result[names[i] as string] = (evs[i] as Ev)(run, scope);
+					}
+					return result;
+				},
+				async,
+				entries: { names, evs },
+			};
+		}
+		const values = evalAll(compiled);
 
 		const build = (run: Run, list: unknown[]) => {
 			const result: Record<string, unknown> = {};
@@ -2385,7 +2576,6 @@ class Compiler {
 			}
 			return result;
 		};
-		const async = compiled.some((item) => item.async);
 		return {
 			ev: async
 				? (run, scope) => after(values(run, scope), (list) => build(run, list))
@@ -2427,6 +2617,9 @@ class Compiler {
 			const left = this.#expr(node.left, operator === "??");
 			const right = this.#expr(node.right);
 			const rightEv = right.ev;
+			if (!left.async && !right.async) {
+				return { ev: chooser(operator, left.ev, rightEv), async: false };
+			}
 			const test = right.async
 				? (run: Run, scope: Scope) =>
 						after(rightEv(run, scope), (resolved) => truthy(resolved))
@@ -2476,14 +2669,38 @@ class Compiler {
 
 		const apply = operatorFunction(operator);
 		const joins = operator === "~";
-		return map2(left, right, (a, b, run) => {
+		const combine = (a: unknown, b: unknown, run: Run) => {
 			try {
 				const result = apply(a, b);
 				return joins ? checkLength(run, result as string) : result;
 			} catch (error) {
 				throw locate(run, span, error);
 			}
-		});
+		};
+		if (left.async || right.async) return map2(left, right, combine);
+		const leftEv = left.ev;
+		const rightEv = right.ev;
+		if (operator === "==" || operator === "!=") {
+			const same = operator === "==";
+			return {
+				ev: (run, scope) =>
+					equals(leftEv(run, scope), rightEv(run, scope)) === same,
+				async: false,
+			};
+		}
+		const compiled: Compiled = {
+			ev: (run, scope) => combine(leftEv(run, scope), rightEv(run, scope), run),
+			async: false,
+		};
+		const prefix = left.constant?.value;
+		if (joins && typeof prefix === "string") {
+			compiled.keyed = {
+				prefix,
+				key: rightEv,
+				join: (key, run) => combine(prefix, key, run) as string,
+			};
+		}
+		return compiled;
 	}
 
 	#conditional(node: Extract<Expression, { type: "Conditional" }>): Compiled {
@@ -2500,14 +2717,23 @@ class Compiler {
 				: compiled.ev;
 		const yes = branch(consequent);
 		const no = branch(alternate);
-		const compiled = map1(
-			test,
-			(value, run, scope) => (truthy(value) ? yes(run, scope) : no(run, scope)),
+		if (test.async) {
+			return map1(
+				test,
+				(value, run, scope) =>
+					truthy(value) ? yes(run, scope) : no(run, scope),
+				async,
+			);
+		}
+		const testEv = test.ev;
+		const compiled: Compiled = {
+			ev: (run, scope) =>
+				truthy(testEv(run, scope)) ? yes(run, scope) : no(run, scope),
 			async,
-		);
-		if (!test.async && consequent.constant && alternate.constant) {
+		};
+		if (consequent.constant && alternate.constant) {
 			compiled.choice = {
-				test: test.ev,
+				test: testEv,
 				yes: consequent.constant.value,
 				no: alternate.constant.value,
 			};
@@ -2560,7 +2786,10 @@ class Compiler {
 	}
 
 	#arrow(node: Extract<Expression, { type: "Arrow" }>): Compiled {
+		const calls = this.#calls?.length;
 		const body = this.#expr(node.body);
+		// A built-in may call the arrow function for several items at once, so no call in it is alone.
+		if (this.#calls?.length !== calls) this.#adds();
 		const { params, span } = node;
 		const ev = body.ev;
 		return {
@@ -2712,6 +2941,7 @@ class Compiler {
 		const values = evalAll(args);
 		const count = positional.length;
 		const span = node.span;
+		this.#adds();
 
 		const invoke = (run: Run, list: unknown[], capture?: Capture) => {
 			const macro = resolve(run);
@@ -2851,11 +3081,14 @@ class Compiler {
 		if (entry.kind !== "host" || !entry.render) return compiled;
 		// Reserve the call's place before its arguments can wait, as for macro calls. Concurrent calls
 		// in the same expression otherwise add to the same outlet in promise settlement order.
+		const call = this.#adds();
+		const ev = compiled.ev;
 		return {
 			async: true,
 			ev: (run, scope) => {
+				if (call.alone) return ev(run, scope);
 				const capture = startCapture(run);
-				const result = compiled.ev(run.within(capture), scope);
+				const result = ev(run.within(capture), scope);
 				if (isPromise(result)) {
 					return result.then((value) => {
 						endCapture(run, capture);
@@ -2889,6 +3122,15 @@ class Compiler {
 		const inputAsync = input?.async ?? false;
 		const shapes = args.shapes;
 		const valuesOf = args.values;
+		const host = entry.kind === "host" ? { ...entry, label } : null;
+		const callLocated = (run: Run, list: unknown[]): unknown => {
+			const value = callHost(run, span, host as HostCall, list);
+			return value instanceof Promise
+				? value.catch((error: unknown) => {
+						throw locate(run, span, error, label);
+					})
+				: value;
+		};
 		// Only positional arguments: the evaluated list is already what the callable receives.
 		const plain =
 			shapes.length <= MAX_ARGUMENTS &&
@@ -2916,17 +3158,26 @@ class Compiler {
 				);
 			}
 			if (hasInput) built.unshift(first);
-			const call = entry.call;
-			if (entry.render) {
-				return locating(run, span, () => call(run.info, ...built), label);
-			}
-			return locating(run, span, () => call(...built), label);
+			return callLocated(run, built);
 		};
 
 		if (entry.kind === "builtin" && plain && !async) {
 			const evs = input ? [input.ev, ...args.evs] : args.evs;
 			const direct = directCall(entry.call, evs, span);
 			if (direct) return { ev: direct, async: false };
+		}
+		if (host !== null && plain && !args.async && !inputAsync) {
+			const list = (withInput ?? valuesOf) as (
+				run: Run,
+				scope: Scope,
+			) => unknown[];
+			return {
+				ev: (run, scope) => {
+					step(run, span);
+					return callLocated(run, list(run, scope));
+				},
+				async,
+			};
 		}
 
 		if (!input) {
@@ -2996,6 +3247,19 @@ class Compiler {
 
 		if (name === "default") {
 			const fallback = args[0] ? this.#expr(args[0].value) : constant("");
+			if (!input.async && !fallback.async) {
+				const inputEv = input.ev;
+				const fallbackEv = fallback.ev;
+				return {
+					ev: (run, scope) => {
+						const value = inputEv(run, scope);
+						return value === MISSING || isEmpty(value)
+							? fallbackEv(run, scope)
+							: value;
+					},
+					async: false,
+				};
+			}
 			const keep = fallback.async ? passData : (value: unknown) => value;
 			return map1(
 				input,
@@ -3116,6 +3380,7 @@ class Compiler {
 			return this.#broken();
 		}
 		const span = node.span;
+		this.#adds();
 		return {
 			ev: (run, scope) => {
 				const list = run.blocks.get(blockName);
@@ -3141,6 +3406,7 @@ class Compiler {
 	#blockCall(node: Extract<Expression, { type: "Call" }>): Compiled {
 		const name = node.args[0] ? this.#expr(node.args[0].value) : constant(null);
 		const span = node.span;
+		this.#adds();
 		const place = (run: Run, scope: Scope, value: unknown) => {
 			const entry =
 				typeof value === "string" ? run.blocks.get(value)?.[0] : undefined;
@@ -3183,7 +3449,7 @@ const renderBlockEntry = (
 			`Render stopped after nesting ${state.maxDepth} blocks deep`,
 		);
 	}
-	const out = emptyOut();
+	const out = emptyOut(state);
 	// A capture of its own, since the block can render alongside other expressions.
 	const capture = startCapture(run);
 	const blockRun = entry.run.within(capture, depth);
@@ -3358,6 +3624,55 @@ const missingProperty = (
 		suggest(String(key), readableNames(target)),
 	);
 };
+
+/** `and`, `or`, `??` and `?:` over two sides that never wait. The right side is only worked out when it decides. */
+const chooser = (
+	operator: "and" | "or" | "??" | "?:",
+	left: Ev,
+	right: Ev,
+): Ev => {
+	switch (operator) {
+		case "and":
+			return (run, scope) =>
+				truthy(left(run, scope)) && truthy(right(run, scope));
+		case "or":
+			return (run, scope) =>
+				truthy(left(run, scope)) || truthy(right(run, scope));
+		case "??":
+			return (run, scope) => {
+				const value = left(run, scope);
+				return value === MISSING || value === null || value === undefined
+					? right(run, scope)
+					: value;
+			};
+		case "?:":
+			return (run, scope) => {
+				const value = left(run, scope);
+				return truthy(value) ? value : right(run, scope);
+			};
+	}
+};
+
+/**
+ * The kinds of value, as `kindOf` names them, that fit a prop's type whatever they hold, so most props are checked
+ * without `matchesType`.
+ */
+const valueKinds = (type: readonly PropType[]): ReadonlySet<string> =>
+	new Set(
+		type.flatMap((member) =>
+			typeof member === "string" ? member : "list" in member ? "array" : [],
+		),
+	);
+
+/** The type name of null, an array, string, number or boolean, or "" for anything else. */
+const kindOf = (value: unknown): string =>
+	value === null || value === undefined
+		? "null"
+		: Array.isArray(value)
+			? "array"
+			: typeof value === "object" || typeof value === "function"
+				? ""
+				: typeof value;
 
 /** Whether a chain stops before a member: at an earlier `?.` that stopped, or at this one when its object is null. */
 const chainStops =

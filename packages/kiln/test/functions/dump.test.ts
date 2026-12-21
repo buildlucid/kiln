@@ -17,6 +17,31 @@ describe("dump", () => {
 	});
 });
 
+describe("several values and values that contain themselves", () => {
+	test("shows several values as a list", async () => {
+		expect(
+			await render("{{ dump(1, [2]) }}{{ dump() }}", { debug: true }),
+		).toBe(
+			lines(
+				'<pre class="kiln-dump">[',
+				"  1,",
+				"  [",
+				"    2",
+				"  ]",
+				']</pre><pre class="kiln-dump">[]</pre>',
+			),
+		);
+	});
+
+	test("marks a value inside itself", async () => {
+		const loop: Record<string, unknown> = {};
+		loop.self = loop;
+		expect(
+			await render("{{ dump(loop) }}", { context: { loop }, debug: true }),
+		).toContain("[Circular]");
+	});
+});
+
 describe("limits", () => {
 	test("stops before building text longer than maxOutputLength", async () => {
 		expect(

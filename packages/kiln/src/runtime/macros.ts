@@ -117,7 +117,7 @@ export const callMacro = (
 	return after(importsFor(macroRun, macro.template), (imports) => {
 		macroRun.imports = imports;
 		return after(bind(0), () => {
-			const out = emptyOut();
+			const out = emptyOut(state);
 			const render = () =>
 				after(macro.body(macroRun, scope, out), () => {
 					endCapture(run, capture);

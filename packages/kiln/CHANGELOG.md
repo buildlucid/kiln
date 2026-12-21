@@ -4,6 +4,11 @@
 
 - Fixed syntax errors in unfinished expressions pointing past the end of the template or into the next tag. Kiln now marks where the expression ends. ([8f614a2](https://github.com/buildlucid/kiln/commit/8f614a2f3c7907f1deacecf629f7b86a5447b78a))
 - Fixed the source range of the first text part in an interpolated string. It now starts after the opening quote. ([8457d9f](https://github.com/buildlucid/kiln/commit/8457d9f442b7589bc4d3cd3f68eec1099a8b872b))
+- Faster streamed pages. `renderStream` joins and encodes a page in pieces, so one character such as a curly quote no longer slows down the whole page. ([89588f6](https://github.com/buildlucid/kiln/commit/89588f65e4c2578d34724226f5be90ae7ccf41bd))
+- Faster pages from templates with a curly quote or similar character anywhere in the file. ([b86f7d5](https://github.com/buildlucid/kiln/commit/b86f7d5081a4db4b157773de19a0c597f454369c))
+- Faster rendering without precompiling, mostly for includes, components, hashes, props and calls to your functions. Functions wrapped in `withRender` now usually share one render info object between their calls from a template. ([6f29e33](https://github.com/buildlucid/kiln/commit/6f29e33c6059f47d39d519b148ea822ca6852da1))
+- Faster `json`, `dump` and `attrs`. ([839f7a2](https://github.com/buildlucid/kiln/commit/839f7a287e9a4b7db5d3bce1b94dc5247cccf4b9))
+- Faster precompiled pages with many blocks. Placing them no longer takes time that grows with the square of their number. ([0231949](https://github.com/buildlucid/kiln/commit/0231949a319e4d2114545000a5a913e7c16616b4))
 
 ## 1.10.0
 

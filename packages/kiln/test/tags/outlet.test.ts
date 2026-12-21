@@ -130,6 +130,33 @@ describe("addTo", () => {
 		);
 	});
 
+	test("keeps the template's order when the calls finish in another", async () => {
+		const add = withRender(async (info, text: string, waits: number) => {
+			for (let i = 0; i < waits; i++) await Promise.resolve();
+			info.addTo("head", text);
+			return text;
+		});
+		const calls = [
+			'{{ add("a", 9) }}{{ add("b", 1) }}',
+			'{{ add("a", 9) ~ add("b", 1) }}',
+			'{{ [add("a", 9), add("b", 1)]|length }}',
+			'{{ ["a", "b"]|map(text => add(text, text == "a" ? 9 : 1))|length }}',
+			'{{ both() }}{% macro both() %}{{ add("a", 9) }}{% endmacro %}{{ add("b", 1) }}',
+			'{{ both() ~ add("b", 1) }}{% macro both() %}{{ add("a", 9) }}{% endmacro %}',
+			'{% include add("a", 9) with { value: add("b", 1) } %}',
+			'{% set x = { x: add("a", 9), y: { z: add("b", 1) } } %}',
+			'{% for x in ["a", "b"] %}{{ add(x, x == "a" ? 9 : 1) }}{% endfor %}',
+			'{% cache [add("a", 9), add("b", 1)] %}{% endcache %}',
+		];
+		for (const call of calls) {
+			const html = await render(`{% outlet "head" %}|${call}`, {
+				functions: { add },
+				templates: { a: "" },
+			});
+			expect(html.split("|")[0], call).toBe("ab");
+		}
+	});
+
 	test("adds HTML from a host component", async () => {
 		const templates = {
 			"Meta.tsx": hostComponent((_props, _slots, info) => {

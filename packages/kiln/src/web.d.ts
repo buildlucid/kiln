@@ -20,6 +20,7 @@ declare var ReadableStream: {
 
 interface TextEncoder {
 	encode(input: string): Uint8Array;
+	encodeInto(text: string, into: Uint8Array): { read: number; written: number };
 }
 
 declare var TextEncoder: { new (): TextEncoder };

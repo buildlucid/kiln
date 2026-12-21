@@ -33,6 +33,15 @@ export type { Scope };
  */
 export type Out = {
 	s: string;
+	/**
+	 * How long `s` may get before `write` has more to do than append: fail at the output limit, or gather a piece of a
+	 * streamed page. Output running ahead has a limit of -1, so every write counts it.
+	 */
+	limit: number;
+	/** For output of a streamed page, the pieces of it that come before `s`, or null. See `stream.ts`. */
+	pieces: string[] | null;
+	/** How many characters have been gathered in pieces, including those already sent. */
+	gathered: number;
 	/** For output that runs ahead of a part that waits, the buffer it ends up in; null otherwise. See `ahead.ts`. */
 	ahead: Ahead | null;
 };
@@ -44,7 +53,16 @@ export type Out = {
 export type Ahead = { readonly base: Out; size: number };
 
 /** An empty output buffer. Captures start with one too, since what they capture is printed as a value. */
-export const emptyOut = (): Out => ({ s: "", ahead: null });
+export const emptyOut = (state: RenderState): Out => ({
+	s: "",
+	limit: state.maxSize,
+	pieces: null,
+	gathered: 0,
+	ahead: null,
+});
+
+/** How long a buffer's output is, which is also where the next text goes. */
+export const lengthOf = (out: Out): number => out.gathered + out.s.length;
 
 /** A compiled statement. Returns a promise only when it had to wait for async data. */
 export type Stmt = (run: Run, scope: Scope, out: Out) => void | Promise<void>;
@@ -64,6 +82,10 @@ export type Compiled = {
 	path?: { root: Compiled; steps: PathStep[] };
 	/** For variables outside `default`, `??` and `is defined`: the name, so outputs can look it up in place. */
 	variable?: string;
+	/** For a hash whose keys are all known and whose values never wait: both, in order, so includes can take them as they are. */
+	entries?: { names: readonly string[]; evs: readonly Ev[] };
+	/** For `"prefix" ~ key`, when the key never waits: the parts, so includes can find a template by its key. */
+	keyed?: { prefix: string; key: Ev; join: (key: unknown, run: Run) => string };
 	/** For `test ? yes : no` with literal branches and a test that never waits: the parts, so outputs can emit the branches once. */
 	choice?: { test: Ev; yes: unknown; no: unknown };
 };
@@ -93,6 +115,19 @@ export const blockScope = (def: BlockDef, scope: Scope): Scope =>
 
 /** A block definition bound to the render of the template that defined it. */
 export type BlockEntry = { def: BlockDef; run: Run };
+
+/** Every version of every block in an inheritance chain, by name, most derived first. */
+export class BlockTable extends Map<string, BlockEntry[]> {
+	/** Whether any version of any block may set a variable. */
+	sets = false;
+
+	add(name: string, entry: BlockEntry): void {
+		const list = this.get(name);
+		if (list) list.push(entry);
+		else this.set(name, [entry]);
+		if (entry.def.sets) this.sets = true;
+	}
+}
 
 export type CompiledMacro = {
 	name: string;
@@ -286,7 +321,7 @@ export class RenderState {
 	root: Out | null = null;
 	/** Outlets reached so far, by name, in the order reached. See `outlets.ts`. */
 	outlets: Map<string, OutletMark> | null = null;
-	/** How much of `root` has been taken as final output, and how many outlets' content with it. See `takeOutput`. */
+	/** How much of `root` has been taken as final output, and how many outlets' content with it. See `takeFinal`. */
 	taken = 0;
 	takenOutlets = 0;
 	/** Sends output while the render waits, for `renderStream`. */
@@ -411,13 +446,13 @@ export const endCapture = (run: Run, capture: Capture): void => {
 /** Where errors from `addTo` point: the template making the call, as host code has no place in it. */
 const HOST_SPAN = { start: 0, end: 0 };
 
-const NO_BLOCKS = new Map<string, BlockEntry[]>();
+const NO_BLOCKS = new BlockTable();
 /** The imports of a template that imports nothing, shared. */
 export const NO_IMPORTS: readonly CompiledTemplate[] = [];
 
 /** One template being rendered: the template, its blocks, slots and imports. */
 export class Run {
-	blocks: Map<string, BlockEntry[]> = NO_BLOCKS;
+	blocks = NO_BLOCKS;
 	imports: readonly CompiledTemplate[] = NO_IMPORTS;
 	#info: RenderInfo | undefined;
 

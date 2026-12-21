@@ -1,0 +1,23 @@
+{# Loops over a rich text field's nodes: embedded media and documents use templates, everything else is trusted HTML. #}
+{% props node: RichText | null, editable = "" %}
+
+<div class="prose" {{ editable }}>
+	{% for child in node?.content ?? [] %}
+		{% if child.type == "embeddedBrick" %}
+			{% if child.attrs.brick %}
+				{% include "components/rich-text/" ~ child.attrs.brick.key with { brick: child.attrs.brick } %}
+			{% endif %}
+		{% elseif child.type == "media" %}
+			{% if child.attrs.media %}
+				{% include "components/rich-text/media" with { media: child.attrs.media } %}
+			{% endif %}
+		{% elseif child.type == "document" %}
+			{% set linked = child.attrs.document %}
+			{% if linked?.route?.path %}
+				<p><a class="prose__document" href="{{ linked.route.path }}">{{ linked.fields?.title ?? linked.route.path }}</a></p>
+			{% endif %}
+		{% else %}
+			{{ richText(child) }}
+		{% endif %}
+	{% endfor %}
+</div>
