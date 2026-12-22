@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed `kiln format` adding a space before the colon in `name: value` after a conditional without an else, such as `a ? b`.
+- Fixed `renderStream` resolving on blank lines alone. A page without a layout can now load content after a blank line and still fail before any of it is sent.
 - Fixed syntax errors in unfinished expressions pointing past the end of the template or into the next tag. Kiln now marks where the expression ends. ([8f614a2](https://github.com/buildlucid/kiln/commit/8f614a2f3c7907f1deacecf629f7b86a5447b78a))
 - Fixed the source range of the first text part in an interpolated string. It now starts after the opening quote. ([8457d9f](https://github.com/buildlucid/kiln/commit/8457d9f442b7589bc4d3cd3f68eec1099a8b872b))
 - Faster streamed pages. `renderStream` joins and encodes a page in pieces, so one character such as a curly quote no longer slows down the whole page. ([e2ac444](https://github.com/buildlucid/kiln/commit/e2ac444bf99da99477f1d37d58f95561c8358a38))

@@ -36,7 +36,7 @@ Readable.fromWeb(stream).pipe(response);
 
 	<h2>Errors and status codes</h2>
 
-	<p>The promise resolves once the first part of the page is ready. If the render fails before then, the promise rejects with the same error <code>render</code> would give, so you can still send an error page with the right status.</p>
+	<p>The promise resolves once the first part of the page is ready. Blank lines don't count, so Kiln holds them until there's something else to send. If the render fails before then, the promise rejects with the same error <code>render</code> would give, so you can still send an error page with the right status.</p>
 
 	<p>Once part of the page has been sent, its status and headers have gone too. A later error ends the stream with that error, and the browser keeps the part it already has. Your server reports the error as it would for any failed stream.</p>
 

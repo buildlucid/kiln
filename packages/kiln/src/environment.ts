@@ -284,7 +284,8 @@ export type Kiln<
 	): Promise<string>;
 	/**
 	 * Renders a template as a stream of UTF-8 bytes, sending each part as soon as it is final. Resolves once the first
-	 * part is ready, or rejects as `render` would when the render fails before then. A later failure errors the stream.
+	 * part with content is ready, or rejects as `render` would when the render fails before then. A later failure errors
+	 * the stream.
 	 */
 	renderStream<Name extends TemplateName<Schema["templates"]>>(
 		name: Name,
@@ -632,8 +633,8 @@ class Environment<State, Schema extends KilnSchema> implements EnvironmentCore {
 	}
 
 	/**
-	 * Renders a template as a stream, sending its output as it becomes final. Resolves once the first part is ready,
-	 * or rejects when the render fails before then. A later failure errors the stream.
+	 * Renders a template as a stream, sending its output as it becomes final. Resolves once the first part with content
+	 * is ready, or rejects when the render fails before then. A later failure errors the stream.
 	 */
 	async renderStream(
 		name: string,
@@ -658,9 +659,12 @@ class Environment<State, Schema extends KilnSchema> implements EnvironmentCore {
 			let opened = false;
 			let failed = false;
 			let length = 0;
+			// Blank output so far. Holding it until the page has content lets a page's first tags fail after a blank line.
+			let blank = "";
 			const open = () => {
 				if (opened) return;
 				opened = true;
+				if (blank !== "") controller.enqueue(encoder.encode([blank]));
 				resolve(stream);
 			};
 			const failWith = (error: unknown) => {
@@ -680,9 +684,13 @@ class Environment<State, Schema extends KilnSchema> implements EnvironmentCore {
 				if (failed) return;
 				for (const piece of pieces) length += piece.length;
 				if (length > state.maxSize) return failWith(tooLong(render));
+				if (!opened && !pieces.some((piece) => /\S/.test(piece))) {
+					blank += pieces.join("");
+					return;
+				}
+				open();
 				const part = encoder.encode(pieces);
 				if (!cancelled && part.length > 0) controller.enqueue(part);
-				open();
 			};
 			const output = new RenderStream(state, out, send);
 			state.stream = output;

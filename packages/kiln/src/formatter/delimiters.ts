@@ -113,6 +113,8 @@ const rolesOf = (pieces: readonly Piece[], isTag: boolean): Role[] => {
 					break;
 				case ",":
 					role = "comma";
+					// A conditional without an else ends here, so the next `:` belongs to a key.
+					conditionals[depth] = 0;
 					if (props && depth === 0) inDefault = false;
 					break;
 				case "...":

@@ -156,6 +156,31 @@ describe("renderStream", () => {
 		await expect(failing).rejects.toBeInstanceOf(KilnRenderError);
 	});
 
+	test("holds blank output until the page has content, so a page can still fail", async () => {
+		const template =
+			"{% export paths = [] %}\n\n{% set page = load() %}{{ page }}";
+		const load = async (page: () => string) => {
+			await settle();
+			return page();
+		};
+		await expect(
+			renderStream(template, {
+				functions: {
+					load: () =>
+						load(() => {
+							throw new Error("Not found");
+						}),
+				},
+			}),
+		).rejects.toBeInstanceOf(KilnRenderError);
+
+		for (const page of ["<h1></h1>", ""]) {
+			const options = { functions: { load: () => load(() => page) } };
+			const parts = await readParts(await renderStream(template, options));
+			expect(parts.join("")).toBe(await render(template, options));
+		}
+	});
+
 	test("errors the stream when the render fails after a part is sent", async () => {
 		const { slow, reject } = waiting();
 		const stream = await renderStream("<h1>Title</h1>{{ slow() }}", {

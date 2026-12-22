@@ -50,6 +50,15 @@ describe("format: spacing inside delimiters", () => {
 		);
 	});
 
+	test("ends a conditional without an else at the comma after it", () => {
+		expect(
+			line('{{ attrs({ class: a?"x", id :b }) }}{{ fn(a?b, limit :3) }}'),
+		).toBe('{{ attrs({ class: a ? "x", id: b }) }}{{ fn(a ? b, limit: 3) }}');
+		expect(line("{{ { a: b?c?d:e, f :g?h:i } }}")).toBe(
+			"{{ { a: b ? c ? d : e, f: g ? h : i } }}",
+		);
+	});
+
 	test("spaces the inside of a hash, but not an empty one", () => {
 		expect(line("{{ {a: 1, ...rest} }}{{ {} }}")).toBe(
 			"{{ { a: 1, ...rest } }}{{ {} }}",
