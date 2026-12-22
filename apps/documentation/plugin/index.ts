@@ -73,7 +73,7 @@ export const kilnPages = (options: KilnPagesOptions = {}): Plugin => {
 		const created = createKiln({
 			loader: fileLoader({ root: templatesRoot }),
 			globals: options.globals,
-			filters: await createCodeFilters(render),
+			filters: createCodeFilters(render),
 		});
 		kiln = created;
 		return created;

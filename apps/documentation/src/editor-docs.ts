@@ -121,9 +121,7 @@ export const generateEditorDocs = async (): Promise<string> => {
 	const kiln: Kiln = createKiln({
 		loader: fileLoader({ root: templatesRoot }),
 		globals: { site, navigation },
-		filters: await createCodeFilters((name, context) =>
-			kiln.render(name, context),
-		),
+		filters: createCodeFilters((name, context) => kiln.render(name, context)),
 	});
 	const docs: EditorDocs = { tags: {}, filters: {}, functions: {}, tests: {} };
 	/** Each tag page's URL, intro and sections, and the id of each section after the intro. */

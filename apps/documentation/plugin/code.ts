@@ -6,12 +6,7 @@ import {
 	withRender,
 } from "@lucidkiln/core";
 import { format } from "@lucidkiln/core/format";
-import {
-	createHighlighter,
-	type LanguageRegistration,
-	type ThemeRegistration,
-} from "shiki";
-import grammar from "../../../editors/vscode/syntaxes/kiln.tmLanguage.json" with { type: "json" };
+import { codeToHtml, type Theme } from "@pierre/highlights";
 
 /** Renders one of the site's own templates, such as `components/code`. */
 type RenderTemplate = (
@@ -19,94 +14,62 @@ type RenderTemplate = (
 	context: Record<string, unknown>,
 ) => Promise<string>;
 
-/** Kiln's grammar from the VS Code extension. It embeds `html-derivative`, VS Code's HTML grammar for templates. */
-const kiln = {
-	...(grammar as unknown as LanguageRegistration),
-	name: "kiln",
-	embeddedLangs: ["html-derivative"],
+/** Token colours are the `--code-*` custom properties set in `styles.css`. */
+const syntax = {
+	attribute: "attribute",
+	boolean: "constant",
+	comment: { color: "comment", font_style: "italic" },
+	constant: "constant",
+	function: "function",
+	keyword: "keyword",
+	"keyword.operator": "punctuation",
+	number: "constant",
+	operator: "punctuation",
+	"property.json_key": "constant",
+	punctuation: "punctuation",
+	string: "string",
+	"string.escape": "constant",
+	tag: "tag",
+	type: "constant",
 };
 
-/** Languages code blocks can use. */
-const languages = [
-	"html-derivative",
-	kiln,
-	"html",
-	"typescript",
-	"shellscript",
-	"json",
-];
-const aliases = { ts: "typescript", sh: "shellscript" };
-
-/** Token colours are `--code-*` custom properties, set in `styles.css`. */
-const color = (name: string, fontStyle?: string) => ({
-	foreground: `var(--code-${name})`,
-	...(fontStyle && { fontStyle }),
-});
-
-const theme: ThemeRegistration = {
+const theme: Theme = {
 	name: "kiln",
-	type: "dark",
-	colors: {
-		"editor.background": "var(--code-background)",
-		"editor.foreground": "var(--code-foreground)",
+	appearance: "dark",
+	cssVariables: { prefix: "--code-" },
+	style: { syntax },
+};
+
+/** Languages with their own colours: Kiln's delimiters stand out from HTML, and a command's arguments from its name. */
+const themes: Record<string, Theme> = {
+	kiln: {
+		...theme,
+		style: { syntax: { ...syntax, "punctuation.special": "delimiter" } },
 	},
-	tokenColors: [
-		{
-			scope: ["comment", "punctuation.definition.comment"],
-			settings: color("comment", "italic"),
+	sh: {
+		...theme,
+		style: {
+			"editor.foreground": "string",
+			syntax: { ...syntax, variable: "string" },
 		},
-		{
-			scope: [
-				"punctuation.section.embedded.begin.kiln",
-				"punctuation.section.embedded.end.kiln",
-				"punctuation.section.interpolation.begin.kiln",
-				"punctuation.section.interpolation.end.kiln",
-			],
-			settings: color("delimiter"),
-		},
-		{
-			scope: ["keyword", "storage", "keyword.control"],
-			settings: color("keyword"),
-		},
-		{
-			scope: ["keyword.operator", "punctuation", "meta.brace"],
-			settings: color("punctuation"),
-		},
-		{ scope: ["entity.name.tag"], settings: color("tag") },
-		{ scope: ["entity.other.attribute-name"], settings: color("attribute") },
-		{ scope: ["string"], settings: color("string") },
-		{
-			scope: [
-				"constant",
-				"support.constant",
-				"entity.name.type",
-				"support.type",
-				"entity.name.class",
-			],
-			settings: color("constant"),
-		},
-		{
-			scope: [
-				"entity.name.function",
-				"entity.name.section",
-				"support.function",
-				"meta.function-call",
-			],
-			settings: color("function"),
-		},
-		{
-			// Kiln inside an HTML attribute value isn't part of the string.
-			scope: [
-				"variable",
-				"variable.other.property",
-				"support.type.property-name.kiln",
-				"meta.embedded.output.kiln",
-				"meta.embedded.tag.kiln",
-			],
-			settings: color("foreground"),
-		},
-	],
+	},
 };
+
+const decoder = new TextDecoder();
+
+/**
+ * Highlights code. Kiln uses the Twig lexer, as the two share their syntax. `data-lang` on the `pre` tells the
+ * Markdown copy of the page which language to fence it as.
+ */
+const toHtml = (code: string, lang: string) =>
+	decoder
+		.decode(
+			codeToHtml(code, {
+				lang: lang === "kiln" ? "twig" : lang,
+				theme: themes[lang] ?? theme,
+			}),
+		)
+		.replace("<pre", `<pre data-lang="${lang}" tabindex="0"`);
 
 /** Removes blank lines around the code and the indentation every line shares. */
 export const dedent = (source: string): string => {
@@ -199,27 +162,7 @@ type ExampleOptions = {
  * {% endapply %}
  * ```
  */
-export const createCodeFilters = async (render: RenderTemplate) => {
-	const highlighter = await createHighlighter({
-		themes: [theme],
-		langs: languages,
-		langAlias: aliases,
-	});
-
-	/** Highlights code. `data-lang` on the `pre` tells the Markdown copy of the page which language to fence it as. */
-	const toHtml = (code: string, lang: string) =>
-		highlighter.codeToHtml(code, {
-			lang,
-			theme: "kiln",
-			transformers: [
-				{
-					pre(node) {
-						node.properties["data-lang"] = lang;
-					},
-				},
-			],
-		});
-
+export const createCodeFilters = (render: RenderTemplate) => {
 	/** Shows code without running it. Kiln code must be formatted, unless `format` is `false`. */
 	const highlight = withRender(
 		async (

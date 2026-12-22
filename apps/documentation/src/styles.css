@@ -24,7 +24,7 @@
 	--color-ember-soft: #ffb088;
 }
 
-/* Colours for code blocks, read by the Shiki theme in plugin/code.ts. Each is at least 4.5:1 on the code background. */
+/* Colours for code blocks, read by the theme in plugin/code.ts. Each is at least 4.5:1 on the code background. */
 :root {
 	color-scheme: dark;
 	--code-background: transparent;
