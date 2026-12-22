@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+- Uses `@lucidkiln/core` 1.11.0, including its fixes for formatting a colon after a conditional without an else and for where errors in unfinished expressions point. ([f08bf98](https://github.com/buildlucid/kiln/commit/f08bf98978f8f3d064bea17cafe74f4eec49cf65)) ([8f614a2](https://github.com/buildlucid/kiln/commit/8f614a2f3c7907f1deacecf629f7b86a5447b78a))
+
 ## 1.5.0
 
 - Added support for projects using TypeScript 7.1. Type information, completions and go to definition still work with TypeScript 6 and 7.0. ([0db5de9](https://github.com/buildlucid/kiln/commit/0db5de945dc2dc24e0de3e6de58f40f00fd849b1))
